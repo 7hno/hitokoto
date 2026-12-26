@@ -1,0 +1,26 @@
+{
+  "name": "语调叠影精听复读工坊",
+  "short_name": "语调工坊",
+  "description": "自动停顿切句、变速不变调复读、原声语调曲线与跟读叠影实时打分的外语精听与跟读工坊。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F5EFE6",
+  "theme_color": "#F5EFE6",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

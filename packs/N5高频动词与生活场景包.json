@@ -1,0 +1,190 @@
+{
+  "name": "N5 高频动词与生活场景扩展包",
+  "pitch": [
+    {
+      "kanji": "電車",
+      "kana": "でんしゃ",
+      "accent": 1,
+      "meaning": "电车 / 地铁",
+      "group": "N5 生活扩展",
+      "note": "1型头高 HLLL，对比 0型平板「自転車(じてんしゃ)」"
+    },
+    {
+      "kanji": "天気",
+      "kana": "てんき",
+      "accent": 1,
+      "meaning": "天气",
+      "group": "N5 生活扩展",
+      "note": "1型头高 HLL，重音落在第一拍「て」"
+    },
+    {
+      "kanji": "時間",
+      "kana": "じかん",
+      "accent": 0,
+      "meaning": "时间",
+      "group": "N5 生活扩展",
+      "note": "0型平板 LHH(+H)，拨音「ん」独立占1拍"
+    },
+    {
+      "kanji": "写真",
+      "kana": "しゃしん",
+      "accent": 0,
+      "meaning": "照片",
+      "group": "N5 生活扩展",
+      "note": "0型平板 LHH，「しゃ」合为1拍"
+    },
+    {
+      "kanji": "映画",
+      "kana": "えいが",
+      "accent": 1,
+      "meaning": "电影",
+      "group": "N5 生活扩展",
+      "note": "1型头高 HLL（部分人读 0型）"
+    },
+    {
+      "kanji": "図書館",
+      "kana": "としょかん",
+      "accent": 2,
+      "meaning": "图书馆",
+      "group": "N5 生活扩展",
+      "note": "2型中高 LHLL，「しょ」合1拍后下降"
+    },
+    {
+      "kanji": "明日",
+      "kana": "あした",
+      "accent": 3,
+      "meaning": "明天",
+      "group": "N5 生活扩展",
+      "note": "3型尾高 LHH(+L)，接助词「は/が」时骤降"
+    },
+    {
+      "kanji": "昨日",
+      "kana": "きのう",
+      "accent": 2,
+      "meaning": "昨天",
+      "group": "N5 生活扩展",
+      "note": "2型中高 LHL（口语也常见 0型）"
+    }
+  ],
+  "verbs": [
+    {
+      "kanji": "撮る",
+      "kana": "とる",
+      "group": "godan",
+      "meaning": "拍照 / 拍摄",
+      "tip": "五段る结尾，て形促音变为「撮って」，常用搭配「写真を撮る」"
+    },
+    {
+      "kanji": "乗る",
+      "kana": "のる",
+      "group": "godan",
+      "meaning": "乘坐（交通工具）",
+      "tip": "五段る结尾，助词搭配「電車に乗る」"
+    },
+    {
+      "kanji": "降りる",
+      "kana": "おりる",
+      "group": "ichidan",
+      "meaning": "下车 / 下来",
+      "tip": "一段动词（い段+る），て形直接去る变「降りて」，助词用「電車を降りる」"
+    },
+    {
+      "kanji": "貸す",
+      "kana": "かす",
+      "group": "godan",
+      "meaning": "借出",
+      "tip": "五段す结尾，与一段「借りる(借入)」成对记忆，て形无音便变「貸して」"
+    },
+    {
+      "kanji": "借りる",
+      "kana": "かりる",
+      "group": "ichidan",
+      "meaning": "借入",
+      "tip": "一段动词（不要误当五段变かりって！正确て形是「借りて」）"
+    },
+    {
+      "kanji": "返す",
+      "kana": "かえす",
+      "group": "godan",
+      "meaning": "归还",
+      "tip": "五段す结尾，て形无音便变「返して」"
+    }
+  ],
+  "scenes": [
+    {
+      "category": "N5 生活扩展",
+      "jp": "すみません、ここで写真を撮ってもいいですか？",
+      "kana": "すみません、ここでしゃしんをとってもいいですか？",
+      "romaji": "Sumimasen, koko de shashin o totte mo ii desu ka?",
+      "zh": "请问，这里可以拍照吗？",
+      "pitchKana": "とってもいいですか",
+      "pitchAccent": 1,
+      "breakdown": [
+        { "word": "ここで", "role": "场所助词", "meaning": "在这里（动作发生场所用 で）" },
+        { "word": "撮って(て形)", "role": "动词て形", "meaning": "拍摄（原形 撮る，促音便）" },
+        { "word": "〜てもいいですか", "role": "许可句型", "meaning": "可以……吗（N5 必背核心句型）" }
+      ],
+      "tip": "万能礼貌征求许可句型：动词て形 + もいいですか。"
+    },
+    {
+      "category": "N5 生活扩展",
+      "jp": "次の駅で降りますから、ちょっとすみません。",
+      "kana": "つぎのえきでおりますから、ちょっとすみません。",
+      "romaji": "Tsugi no eki de orimasu kara, chotto sumimasen.",
+      "zh": "我下一站下车，劳驾借过一下。",
+      "pitchKana": "つぎのえきで",
+      "pitchAccent": 2,
+      "breakdown": [
+        { "word": "次の駅で", "role": "地点", "meaning": "在下一站" },
+        { "word": "降ります", "role": "动词ます形", "meaning": "下车（一段动词 降りる）" },
+        { "word": "〜から", "role": "原因助词", "meaning": "因为……" }
+      ],
+      "tip": "在拥挤电车里要往门口挤时最地道自然的实用表达。"
+    },
+    {
+      "category": "N5 生活扩展",
+      "jp": "Wi-Fi のパスワードを教えていただけますか？",
+      "kana": "ワイファイのパスワードをおしえていただけますか？",
+      "romaji": "Waifai no pasuwādo o oshiete itadakemasu ka?",
+      "zh": "请问可以告诉我 Wi-Fi 密码吗？",
+      "pitchKana": "おしえていただけますか",
+      "pitchAccent": 0,
+      "breakdown": [
+        { "word": "パスワード", "role": "外来语", "meaning": "密码（password）" },
+        { "word": "教えて", "role": "动词て形", "meaning": "告诉（一段动词 教える）" },
+        { "word": "いただけますか", "role": "礼貌请求", "meaning": "能否请您……（比 ください 更礼貌）" }
+      ],
+      "tip": "在咖啡馆、酒店、民宿问密码、路线或充电插座都可以直接套用「〜を教えていただけますか」。"
+    },
+    {
+      "category": "N5 生活扩展",
+      "jp": "今日はすごくいい天気だから、散歩しようよ。",
+      "kana": "きょうはすごくいいてんきだから、さんぽしようよ。",
+      "romaji": "Kyō wa sugoku ii tenki dakara, sanpo shiyō yo.",
+      "zh": "今天天气太好了，一起去散步吧。",
+      "pitchKana": "さんぽしようよ",
+      "pitchAccent": 0,
+      "breakdown": [
+        { "word": "すごく", "role": "程度副词", "meaning": "非常、超级（口语高频）" },
+        { "word": "天気だから", "role": "名词+原因", "meaning": "因为天气好（名词接 だから）" },
+        { "word": "散歩しようよ", "role": "意志形+语气词", "meaning": "一起散步吧（する 的意志形 しよう）" }
+      ],
+      "tip": "名词或な形容词后接原因「から」时要补上「だ」，构成「〜だから」。"
+    },
+    {
+      "category": "N5 生活扩展",
+      "jp": "充電器を忘れちゃった、少し借りてもいい？",
+      "kana": "じゅうでんきをわすれちゃった、すこしかりてもいい？",
+      "romaji": "Jūdenki o wasurechatta, sukoshi karite mo ii?",
+      "zh": "我忘带充电器了，能借用一下吗？",
+      "pitchKana": "わすれちゃった",
+      "pitchAccent": 0,
+      "breakdown": [
+        { "word": "充電器(じゅうでんき)", "role": "名词", "meaning": "充电器" },
+        { "word": "忘れちゃった", "role": "口语缩约", "meaning": "不小心忘了（忘れてしまった 的口语版）" },
+        { "word": "借りてもいい？", "role": "简体许可", "meaning": "借一下可以吗？（一段动词 借りる）" }
+      ],
+      "tip": "日剧和日常对话极高频的「〜ちゃった / 〜じゃった」对应「〜てしまった」，表达遗憾或不小心做成某事。"
+    }
+  ]
+}

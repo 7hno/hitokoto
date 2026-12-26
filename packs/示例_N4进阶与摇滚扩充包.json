@@ -1,0 +1,77 @@
+{
+  "name": "示例扩充包：独立摇滚与校园日常进阶",
+  "pitch": [
+    {
+      "kanji": "言葉",
+      "kana": "ことば",
+      "accent": 3,
+      "meaning": "话语 / 词汇",
+      "group": "示例扩充包",
+      "note": "3型尾高 LHH(+L)，接助词「が」骤降"
+    },
+    {
+      "kanji": "音楽",
+      "kana": "おんがく",
+      "accent": 1,
+      "meaning": "音乐",
+      "group": "示例扩充包",
+      "note": "1型头高 HLLL，重音在「お」"
+    },
+    {
+      "kanji": "季節",
+      "kana": "きせつ",
+      "accent": 2,
+      "meaning": "季节",
+      "group": "示例扩充包",
+      "note": "2型中高 LHL"
+    }
+  ],
+  "verbs": [
+    {
+      "kanji": "探す",
+      "kana": "さがす",
+      "group": "godan",
+      "meaning": "寻找",
+      "tip": "五段す结尾 → て形「探して」，ない形「探さない」"
+    },
+    {
+      "kanji": "届ける",
+      "kana": "とどける",
+      "group": "ichidan",
+      "meaning": "送到 / 传达",
+      "tip": "一段动词，对应自动词是五段「届く(とどく)」"
+    }
+  ],
+  "scenes": [
+    {
+      "category": "校园与日常",
+      "jp": "今度の週末、スタジオで一緒に音合わせしない？",
+      "kana": "こんどのしゅうまつ、スタジオでいっしょにおとあわせしない？",
+      "romaji": "Kondo no shūmatsu, sutajio de issho ni otoawase shinai?",
+      "zh": "这个周末要不要一起去排练房合奏一下？",
+      "pitchKana": "いっしょにしない",
+      "pitchAccent": 0,
+      "breakdown": [
+        { "word": "スタジオで", "role": "场所助词", "meaning": "在排练室/录音棚里" },
+        { "word": "音合わせ(おとあわせ)", "role": "音乐用语", "meaning": "合奏、排练对音" },
+        { "word": "しない？", "role": "否定邀请", "meaning": "要不要一起做？（する → しない）" }
+      ],
+      "tip": "「音合わせ」是乐队排练超高频地道词，否定升调「〜しない？」是熟人邀请神句。"
+    },
+    {
+      "category": "校园与日常",
+      "jp": "テスト勉強、そろそろ本気出さないとやばい。",
+      "kana": "テストべんきょう、そろそろほんきださないとやばい。",
+      "romaji": "Tesuto benkyō, sorosoro honki dasanai to yabai.",
+      "zh": "期末复习差不多该认真起来了，不然要完蛋。",
+      "pitchKana": "ほんきださないと",
+      "pitchAccent": 5,
+      "breakdown": [
+        { "word": "そろそろ", "role": "副词", "meaning": "差不多该……、快要" },
+        { "word": "本気を出す", "role": "惯用搭配", "meaning": "拿出真本事、动真格" },
+        { "word": "〜ないとやばい", "role": "口语必背", "meaning": "不……的话就糟了（なければいけない 的口语版）" }
+      ],
+      "tip": "记住「ない形 + とやばい」，学生日常吐槽 DDL 和考试最自然不过！"
+    }
+  ]
+}

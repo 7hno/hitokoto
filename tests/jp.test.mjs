@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const JP = require('../js/jp-core.js');
+const Demo = require('../js/demo-synth.js');
+const Core = require('../js/pitch-core.js');
+
+let passed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } catch (err) {
+    console.error(`  FAIL  ${name}`);
+    console.error('       ', err.message);
+    process.exitCode = 1;
+  }
+}
+
+console.log('=== 日语工坊语言学与拍调引擎测试 ===');
+
+test('1. 五十音完整度：清音 46 / 浊半浊 25 / 拗音 24 且无缺字段', () => {
+  const seion = JP.getFlatKanaList('seion');
+  const dakuon = JP.getFlatKanaList('dakuon');
+  const yoon = JP.getFlatKanaList('yoon');
+  assert.equal(seion.length, 46);
+  assert.equal(dakuon.length, 25);
+  assert.equal(yoon.length, 24);
+  for (const k of [...seion, ...dakuon, ...yoon]) {
+    assert.ok(k.hira && k.kata && k.romaji && k.origin);
+  }
+});
+
+test('2. 日语拍切分（Mora）：正确合并拗音并独立计拍促音/拨音/长音', () => {
+  assert.deepEqual(JP.splitMorae('きょう'), ['きょ', 'う']);
+  assert.deepEqual(JP.splitMorae('しゃしん'), ['しゃ', 'し', 'ん']);
+  assert.deepEqual(JP.splitMorae('きって'), ['き', 'っ', 'て']);
+  assert.deepEqual(JP.splitMorae('コーヒー'), ['コ', 'ー', 'ヒ', 'ー']);
+  assert.deepEqual(JP.splitMorae('だいじょうぶ'), ['だ', 'い', 'じょ', 'う', 'ぶ']);
+});
+
+test('3. Pitch Accent 四大核型（0平板 / 1头高 / 中高 / 尾高 + 助词が落差）', () => {
+  // 端(0型平板): L H + (が H)
+  const p0 = JP.computePitchPattern(['は', 'し'], 0);
+  assert.deepEqual(p0.levels, ['L', 'H']);
+  assert.equal(p0.particleLevel, 'H');
+
+  // 箸(1型头高): H L + (が L)
+  const p1 = JP.computePitchPattern(['は', 'し'], 1);
+  assert.deepEqual(p1.levels, ['H', 'L']);
+  assert.equal(p1.particleLevel, 'L');
+
+  // 橋(2型尾高): L H + (が L!)，区分平板与尾高的关键
+  const p2 = JP.computePitchPattern(['は', 'し'], 2);
+  assert.deepEqual(p2.levels, ['L', 'H']);
+  assert.equal(p2.particleLevel, 'L');
+
+  // ありがとう(2型中高): L H L L L
+  const pMid = JP.computePitchPattern(['あ', 'り', 'が', 'と', 'う'], 2);
+  assert.deepEqual(pMid.levels, ['L', 'H', 'L', 'L', 'L']);
+  assert.equal(pMid.particleLevel, 'L');
+});
+
+test('4. 五段动词全部音便 + 行く/買う/ある/帰る特例与陷阱词', () => {
+  const byKey = (res, k) => res.forms.find((f) => f.key === k).result;
+
+  // 行く（五段唯一促音便特例）
+  const iku = JP.conjugateVerb('いく');
+  assert.equal(byKey(iku, 'masu'), 'いきます');
+  assert.equal(byKey(iku, 'te'), 'いって');
+  assert.equal(byKey(iku, 'ta'), 'いった');
+  assert.equal(byKey(iku, 'nai'), 'いかない');
+
+  // 書く（イ音便）& 泳ぐ（浊化イ音便）
+  assert.equal(byKey(JP.conjugateVerb('かく'), 'te'), 'かいて');
+  assert.equal(byKey(JP.conjugateVerb('およぐ'), 'te'), 'およいで');
+
+  // 飲む（拨音便）& 話す（无音便）
+  assert.equal(byKey(JP.conjugateVerb('のむ'), 'te'), 'のんで');
+  assert.equal(byKey(JP.conjugateVerb('のむ'), 'ta'), 'のんだ');
+  assert.equal(byKey(JP.conjugateVerb('はなす'), 'te'), 'はなして');
+
+  // 買う（う → わない，绝非 あない！）
+  assert.equal(byKey(JP.conjugateVerb('かう'), 'nai'), 'かわない');
+  assert.equal(byKey(JP.conjugateVerb('かう'), 'te'), 'かって');
+
+  // ある（否定特例：ない）
+  assert.equal(byKey(JP.conjugateVerb('ある'), 'nai'), 'ない');
+
+  // 帰る（高频五段陷阱词，自动识别为五段而非一段！）
+  const kaeru = JP.conjugateVerb('かえる');
+  assert.equal(kaeru.group, 'godan');
+  assert.equal(byKey(kaeru, 'masu'), 'かえります');
+  assert.equal(byKey(kaeru, 'te'), 'かえって');
+  assert.equal(byKey(kaeru, 'nai'), 'かえらない');
+});
+
+test('5. 一段动词、カ変(来る) 与 サ変(する/勉強する) 全形态正确', () => {
+  const byKey = (res, k) => res.forms.find((f) => f.key === k).result;
+
+  const taberu = JP.conjugateVerb('たべる');
+  assert.equal(taberu.group, 'ichidan');
+  assert.equal(byKey(taberu, 'masu'), 'たべます');
+  assert.equal(byKey(taberu, 'te'), 'たべて');
+  assert.equal(byKey(taberu, 'nai'), 'たべない');
+  assert.equal(byKey(taberu, 'potential'), 'たべられる');
+
+  const kuru = JP.conjugateVerb('くる');
+  assert.equal(kuru.group, 'kuru');
+  assert.equal(byKey(kuru, 'masu'), 'きます');
+  assert.equal(byKey(kuru, 'te'), 'きて');
+  assert.equal(byKey(kuru, 'nai'), 'こない');
+
+  const benkyou = JP.conjugateVerb('べんきょうする');
+  assert.equal(benkyou.group, 'suru');
+  assert.equal(byKey(benkyou, 'masu'), 'べんきょうします');
+  assert.equal(byKey(benkyou, 'potential'), 'べんきょうできる');
+});
+
+test('6. 内置扩容词库（41声调/36动词/24句卡）、CSV 导出与按拍合成送舞台闭环', () => {
+  assert.ok(JP.PITCH_LEXICON.length >= 40, `期望 >=40 声调词，实测 ${JP.PITCH_LEXICON.length}`);
+  assert.ok(JP.BUILTIN_VERBS.length >= 36, `期望 >=36 动词，实测 ${JP.BUILTIN_VERBS.length}`);
+  assert.ok(JP.JP_SCENES.length >= 24, `期望 >=24 场景句，实测 ${JP.JP_SCENES.length}`);
+  for (const v of JP.BUILTIN_VERBS) {
+    const res = JP.conjugateVerb(v.kana, v.group);
+    assert.equal(res.forms.length, 6, `动词 ${v.kanji} 应产出 6 种活用`);
+  }
+  const csv = JP.exportJpCardsCsv(JP.JP_SCENES);
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('袋はいりません'));
+
+  // 按拍合成雨(HL)并由 YIN 抽取验证前高后低真实物理基频！
+  const pat = JP.computePitchPattern(['あ', 'め'], 1);
+  const custom = Demo.buildCustomPitchPractice('雨(あめ)', pat.morae, pat.levels, pat.particleLevel, '头高型');
+  const track = Core.extractPitchTrack(custom.samples, custom.sampleRate);
+  const voiced = track.points.filter((p) => p.hz > 0);
+  assert.ok(voiced.length >= 15);
+  const headAvg = voiced.slice(0, 6).reduce((s, p) => s + p.hz, 0) / 6;
+  const tailAvg = voiced.slice(-6).reduce((s, p) => s + p.hz, 0) / 6;
+  assert.ok(headAvg > tailAvg + 40, `1型头高合成应前高后低：head=${headAvg.toFixed(1)} tail=${tailAvg.toFixed(1)}`);
+});
+
+test('7. SRT 动漫字幕与 LRC 日文歌词时间轴解析精度', () => {
+  const srt = `1
+00:00:01,250 --> 00:00:03,800
+おはようございます！
+早上好！
+
+2
+00:00:04,500 --> 00:00:07,200
+<i>今日はいい天気ですね。</i>
+`;
+  const sRes = JP.parseTimedTranscript(srt);
+  assert.equal(sRes.length, 2);
+  assert.equal(sRes[0].start, 1.25);
+  assert.equal(sRes[0].end, 3.8);
+  assert.ok(sRes[0].note.includes('おはようございます！'));
+  assert.equal(sRes[1].note, '今日はいい天気ですね。');
+
+  const lrc = `[ti:Song]
+[00:12.50]夜空を見上げて
+[00:16.20]ギターを鳴らすよ
+[00:20.00]明日もきっと大丈夫
+`;
+  const lRes = JP.parseTimedTranscript(lrc, 25);
+  assert.equal(lRes.length, 3);
+  assert.equal(lRes[0].start, 12.5);
+  assert.equal(lRes[0].end, 16.2);
+  assert.equal(lRes[2].end, 25);
+});
+
+test('8. 开放内容包 JSON 校验、自动去重合并与异常防御', () => {
+  const packJson = JSON.stringify({
+    name: '摇滚扩展包',
+    pitch: [
+      { kanji: '言葉', kana: 'ことば', accent: 3, meaning: '话语' },
+      { kanji: '雨', kana: 'あめ', accent: 1, meaning: '重复内置词应去重' },
+    ],
+    verbs: [
+      { kanji: '探す', kana: 'さがす', group: 'godan', meaning: '寻找' },
+      { kanji: '食べる', kana: 'たべる', group: 'ichidan', meaning: '重复内置动词应去重' },
+    ],
+    scenes: [
+      { category: '摇滚', jp: 'この曲最高！', kana: 'このきょくさいこう！', zh: '这歌太棒了！' },
+    ],
+  });
+  const m1 = JP.mergeCustomPacks({ pitch: [], verbs: [], scenes: [] }, packJson);
+  assert.equal(m1.addedPitch, 1);
+  assert.equal(m1.addedVerbs, 1);
+  assert.equal(m1.addedScenes, 1);
+  const m2 = JP.mergeCustomPacks(m1.merged, packJson);
+  assert.equal(m2.addedTotal, 0);
+  assert.throws(() => JP.normalizeContentPack({ name: 'empty' }), /未检测到有效/);
+});
+
+test('9. 远程订阅源去重、离线词库检索与双语主舞台句卡拆解', () => {
+  let subs = JP.upsertSubscription([], { url: './packs/N5高频动词与生活场景包.json', name: 'N5扩展', lastAdded: 19 });
+  subs = JP.upsertSubscription(subs, { url: 'https://example.com/my-pack.json', name: '个人包', lastAdded: 5 });
+  subs = JP.upsertSubscription(subs, { url: 'https://example.com/my-pack.json', name: '个人包v2', lastAdded: 2 });
+  assert.equal(subs.length, 2);
+  assert.equal(subs[0].name, '个人包v2');
+  assert.throws(() => JP.upsertSubscription(subs, { url: 'javascript:alert(1)' }), /仅支持/);
+
+  const offlineHits = JP.searchOfflineLibrary('ギター', JP.PITCH_LEXICON, JP.BUILTIN_VERBS, JP.JP_SCENES);
+  assert.ok(offlineHits.length >= 1 && offlineHits.some((x) => x.word === 'ギター'));
+
+  const sc = JP.splitStageNoteToScene('おはようございます！\n早上好！', '句首低起', '播客01');
+  assert.equal(sc.jp, 'おはようございます！');
+  assert.equal(sc.zh, '早上好！');
+  assert.equal(JP.makeSceneClipKey(sc), 'sc:おはようございます！');
+});
+
+test('10. 内置专题包目录与全部 JSON 扩展包格式严格合法', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { fileURLToPath } = require('node:url');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'packs', 'manifest.json'), 'utf8'));
+  assert.ok(Array.isArray(manifest.packs) && manifest.packs.length >= 2);
+  for (const entry of manifest.packs) {
+    const filePath = path.join(root, entry.url.replace(/^\.\//, ''));
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const norm = JP.normalizeContentPack(raw);
+    assert.ok(norm.pitch.length + norm.verbs.length + norm.scenes.length > 0);
+  }
+});
+
+console.log(`=== 完成：${passed}/10 项日语引擎测试通过 ===`);

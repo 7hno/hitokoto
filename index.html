@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="语调工坊" />
+  <meta id="meta-theme-color" name="theme-color" content="#F5EFE6" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <title>语调叠影精听复读工坊</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script defer src="js/pitch-core.js"></script>
+  <script defer src="js/demo-synth.js"></script>
+  <script defer src="js/canvas-view.js"></script>
+  <script defer src="js/qr.js"></script>
+  <script defer src="js/jp-core.js"></script>
+  <script defer src="js/audio-store.js"></script>
+  <script defer src="js/app.js"></script>
+  <script defer src="js/jp-ui.js"></script>
+</head>
+<body>
+  <div id="app-shell" class="studio-shell">
+    <audio id="main-audio" preload="auto" hidden></audio>
+
+    <!-- 悬浮极简顶栏（无传统侧栏，直入声学舞台） -->
+    <header class="studio-topbar">
+      <div class="topbar-left">
+        <div class="brand-mark">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12c2.5-6 5.5-6 8 0s5.5 6 8 0 2.5-4 4-4"/>
+            <path d="M2 16c2.5-4 5.5-4 8 0s5.5 4 8 0" opacity="0.5"/>
+          </svg>
+          <span class="brand-name">语调叠影</span>
+        </div>
+
+        <div class="segmented-control view-switcher" role="group" aria-label="主功能切换">
+          <button id="view-switch-stage" type="button" class="seg-tab is-active">精听舞台</button>
+          <button id="view-switch-jp" type="button" class="seg-tab">日语工坊</button>
+        </div>
+
+        <select id="demo-select" class="glass-select desktop-only" aria-label="切换精听素材">
+          <option value="jp-pitch">示范 1：日语高低音调</option>
+          <option value="en-intonation">示范 2：英语重音与升降调</option>
+          <option value="vocal-pitch">示范 3：视唱练耳音准阶梯</option>
+        </select>
+
+        <button id="btn-import-media" type="button" class="pill-btn desktop-only">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span>导入音视频</span>
+        </button>
+        <input id="file-import-media" type="file" accept="audio/*,video/*" hidden />
+        <input id="file-import-sub" type="file" accept=".srt,.vtt,.lrc,text/plain" hidden />
+        <input id="file-import-pack" type="file" accept=".json,application/json" hidden />
+        <input id="file-scene-audio" type="file" accept="audio/*" hidden />
+      </div>
+
+      <div class="topbar-right">
+        <div class="segmented-control desktop-only" role="group" aria-label="比对模式">
+          <button id="mode-relative" type="button" class="seg-tab is-active">相对语调</button>
+          <button id="mode-absolute" type="button" class="seg-tab">绝对音准</button>
+        </div>
+
+        <button id="btn-toggle-video" type="button" class="icon-btn" hidden title="展开或收起视频画面">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="14" height="14" rx="2"/><polygon points="22 7 16 12 22 17 22 7"/></svg>
+        </button>
+
+        <button id="btn-export-csv" type="button" class="icon-btn desktop-only" title="导出 Anki 复习卡片 CSV">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>导出卡片</span>
+        </button>
+
+        <button id="btn-lan-qr" type="button" class="icon-btn desktop-only" title="iPhone 扫码打开">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          <span>手机</span>
+        </button>
+
+        <button id="btn-open-sheet" type="button" class="icon-btn" title="素材、断句灵敏度与导出抽屉" aria-label="打开设置与导出">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>
+        </button>
+
+        <button id="btn-theme" type="button" class="icon-btn" title="切换暖阳/暗夜主题" aria-label="切换主题">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主剧场舞台（单轴居中聚焦，彻底区别于左右双栏后台） -->
+    <main id="theater-stage" class="theater-stage">
+      <!-- 1. 歌词式大号当前句字幕与听写区 -->
+      <section class="lyric-hero">
+        <div class="lyric-meta-row">
+          <span id="source-title-display" class="source-pill">加载中...</span>
+          <span id="seg-progress-tag" class="mono-tag">第 1 / 1 句</span>
+          <div class="lyric-actions">
+            <button id="btn-blind-mask" type="button" class="icon-btn" title="遮罩台词用于盲听 (H)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>盲听</span>
+            </button>
+            <button id="btn-star-current" type="button" class="icon-btn" title="收藏本句为难句" aria-label="收藏难句">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            </button>
+            <button id="btn-save-scene-card" type="button" class="icon-btn" title="将本句音频切片存为日语真人句卡">存为句卡</button>
+            <button id="btn-export-wav" type="button" class="icon-btn desktop-only" title="导出本句 16-bit WAV 切片">导出切片</button>
+          </div>
+        </div>
+
+        <textarea id="note-input" class="lyric-input" rows="2" placeholder="点击此处直接记下本句台词、生词或重音笔记..."></textarea>
+        <div id="ref-meta-label" class="lyric-hint">拖动下方 A / B 手柄可微调复读边界</div>
+      </section>
+
+      <!-- 伴随视频小窗（导入视频时出现） -->
+      <div id="video-stage-wrap" class="video-stage-wrap" hidden>
+        <video id="main-video" playsinline></video>
+      </div>
+
+      <!-- 2. 宽幅语调叠影剧场 + 悬浮环形得分仪 -->
+      <section class="acoustic-deck">
+        <div class="pitch-deck-box">
+          <canvas id="pitch-canvas" class="stage-canvas"></canvas>
+
+          <div class="pitch-legend">
+            <span class="legend-item"><i class="legend-swatch is-ref"></i>原声</span>
+            <span class="legend-item"><i class="legend-swatch is-user"></i>跟读</span>
+            <span class="legend-item"><i class="legend-swatch is-warn"></i>偏差</span>
+          </div>
+
+          <!-- 嵌入式玻璃环形得分仪（悬浮于画布左上/右上角不遮主峰，跟读后瞬间点亮） -->
+          <div id="score-badge" class="score-ring-overlay" aria-live="polite">
+            <svg class="score-ring-svg" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="ring-track" cx="22" cy="22" r="18" />
+              <circle id="score-ring-arc" class="ring-arc" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="113.1" />
+            </svg>
+            <span id="score-number" class="ring-num">--</span>
+          </div>
+        </div>
+
+        <!-- 诊断摘要条（紧贴语调画布下方，一眼读懂哪里要改） -->
+        <div class="diagnosis-strip">
+          <span id="score-diagnosis" class="diag-text">点击下方绿色录音圆钮开口跟读，或点「示范试测」立即预览跨男女声叠影。</span>
+          <span id="score-metrics" class="diag-metrics">等待跟读对比</span>
+        </div>
+
+        <!-- 全景 AB 波形轨 -->
+        <div class="wave-deck-box">
+          <canvas id="wave-canvas" class="stage-canvas"></canvas>
+        </div>
+      </section>
+
+      <!-- 异常提示（仅麦克风受限时显示） -->
+      <div id="mic-warning" class="mic-warning" hidden></div>
+
+      <!-- 3. 居中悬浮实体感液态玻璃播控台（苹果音频 App 灵魂核心） -->
+      <section class="transport-dock" aria-label="精听播控与录音台">
+        <div class="transport-row-main">
+          <button id="btn-prev-seg" type="button" class="dock-ghost-btn" title="上一句 ([)" aria-label="上一句">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+          </button>
+
+          <button id="btn-replay-seg" type="button" class="dock-ghost-btn" title="从 A 点重播本句 (R)" aria-label="重播本句">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+
+          <button id="btn-play-pause" type="button" class="orb-btn is-play" title="播放或暂停 (Space)" aria-label="播放或暂停">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+          </button>
+
+          <button id="btn-record" type="button" class="orb-btn is-rec" title="开始或停止麦克风跟读 (M)" aria-label="跟读录音">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            <span id="record-label" class="orb-label">跟读</span>
+          </button>
+
+          <button id="btn-next-seg" type="button" class="dock-ghost-btn" title="下一句 (])" aria-label="下一句">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+          </button>
+
+          <button id="btn-loop-toggle" type="button" class="dock-ghost-btn is-active-toggle" title="单句循环 (L)" aria-label="单句循环">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+        </div>
+
+        <div class="transport-row-sub">
+          <div class="sub-group">
+            <div class="mic-meter-wrap" aria-hidden="true">
+              <div id="mic-meter-bar" class="mic-meter-bar"></div>
+            </div>
+            <button id="btn-play-user" type="button" class="mini-pill" disabled>听自己</button>
+            <button id="btn-alt-compare" type="button" class="mini-pill" disabled>交替连播</button>
+            <button id="btn-mock-test" type="button" class="mini-pill">示范试测</button>
+            <button id="btn-import-rec" type="button" class="mini-pill desktop-only">导入录音</button>
+            <input id="file-import-rec" type="file" accept="audio/*" hidden />
+          </div>
+
+          <div id="speed-btns" class="speed-strip" role="group" aria-label="变速不变调档位">
+            <button type="button" class="speed-chip" data-speed="0.6">0.6×</button>
+            <button type="button" class="speed-chip" data-speed="0.75">0.75×</button>
+            <button type="button" class="speed-chip" data-speed="0.9">0.9×</button>
+            <button type="button" class="speed-chip is-active" data-speed="1">1.0×</button>
+            <button type="button" class="speed-chip" data-speed="1.25">1.25×</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 底部横向「句子胶片轨道」（Horizontal Filmstrip，一划切句，告别后台侧栏） -->
+      <section class="filmstrip-section" aria-label="句子胶片轨">
+        <div class="filmstrip-head">
+          <div class="filmstrip-left">
+            <span id="seg-count-label" class="filmstrip-title">共 0 句</span>
+            <button id="btn-star-filter" type="button" class="mini-pill">仅看难句</button>
+          </div>
+          <div class="filmstrip-right desktop-only">
+            <button id="btn-import-sub" type="button" class="mini-pill" title="导入 .srt/.vtt 字幕或 .lrc 歌词按时间轴切句">导入字幕/LRC</button>
+            <button id="btn-split-seg" type="button" class="mini-pill" title="在播放光标处拆分为两句">拆分本句</button>
+            <button id="btn-merge-seg" type="button" class="mini-pill" title="与下一句合并">合并下句</button>
+          </div>
+        </div>
+        <div id="seg-list" class="filmstrip-track"></div>
+      </section>
+    </main>
+
+    <!-- 入门日语学习工坊（暖阳液态玻璃四大模块，与主舞台声调跟读联动） -->
+    <section id="jp-workshop" class="jp-workshop" aria-label="日语学习工坊" hidden>
+      <div class="jp-workshop-head">
+        <div id="jp-sub-tabs" class="segmented-control jp-sub-tabs" role="tablist">
+          <button type="button" class="seg-tab is-active" data-jp-sub="kana">五十音</button>
+          <button type="button" class="seg-tab" data-jp-sub="pitch">音调</button>
+          <button type="button" class="seg-tab" data-jp-sub="verb">动词</button>
+          <button type="button" class="seg-tab" data-jp-sub="scene">句卡</button>
+          <button type="button" class="seg-tab" data-jp-sub="packs">扩充库</button>
+        </div>
+      </div>
+
+      <!-- 子模块 1：交互五十音图与闪电刷题 -->
+      <div id="jp-pane-kana" class="jp-pane">
+        <div class="jp-toolbar">
+          <div id="kana-group-seg" class="segmented-control">
+            <button type="button" class="seg-tab is-active" data-kg="seion">清音 (46)</button>
+            <button type="button" class="seg-tab" data-kg="dakuon">浊/半浊 (25)</button>
+            <button type="button" class="seg-tab" data-kg="yoon">拗音 (24)</button>
+          </div>
+          <div id="kana-script-seg" class="segmented-control">
+            <button type="button" class="seg-tab is-active" data-ks="hira">平假名</button>
+            <button type="button" class="seg-tab" data-ks="kata">片假名</button>
+            <button type="button" class="seg-tab" data-ks="both">平片对照</button>
+          </div>
+          <button id="btn-kana-quiz-toggle" type="button" class="pill-btn">闪电听辨测验</button>
+        </div>
+        <div id="kana-info-banner" class="kana-info-banner">点击下方任意假名听发音，查看汉字字源与易混区分解说。</div>
+        <div id="kana-grid-wrap" class="kana-grid-wrap"></div>
+        <div id="kana-quiz-wrap" class="quiz-panel" hidden></div>
+      </div>
+
+      <!-- 子模块 2：日语高低音调 Pitch Accent 折线图与易混词库 -->
+      <div id="jp-pane-pitch" class="jp-pane" hidden>
+        <div class="pitch-studio-top">
+          <input id="jp-pitch-input" class="jp-text-input" type="text" placeholder="输入假名（如 はし / ありがとう / コーヒー）" aria-label="输入日语假名" />
+          <div id="jp-pitch-accent-bar" class="jp-accent-bar"></div>
+        </div>
+        <div class="pitch-diagram-stage">
+          <div id="jp-pitch-type-title" class="pitch-type-title"></div>
+          <div id="jp-pitch-svg-box" class="pitch-svg-box"></div>
+          <p id="jp-pitch-note" class="pitch-note-text"></p>
+          <div class="pitch-stage-actions">
+            <button id="btn-pitch-play-synth" type="button" class="pill-btn">听标准拍调合成</button>
+            <button id="btn-pitch-speak" type="button" class="pill-btn">朗读单词</button>
+            <button id="btn-pitch-send-stage" type="button" class="pill-btn is-coral">送入主舞台跟读打分</button>
+          </div>
+        </div>
+        <div class="lexicon-bar">
+          <span class="lexicon-head">高频易混同音词与常用声调库（点选即看折线与试听）</span>
+          <input id="jp-pitch-search" class="jp-search-mini" type="search" placeholder="筛选词条/释义..." aria-label="筛选声调词" />
+        </div>
+        <div id="jp-pitch-lexicon" class="lexicon-grid"></div>
+      </div>
+
+      <!-- 子模块 3：动词活用自动推导与变形自测 -->
+      <div id="jp-pane-verb" class="jp-pane" hidden>
+        <div class="jp-toolbar">
+          <input id="jp-verb-input" class="jp-text-input" type="text" placeholder="输入假名辞书形（如 のむ / たべる / いく / かえる）" aria-label="输入动词假名" />
+          <select id="jp-verb-group" class="glass-select" aria-label="动词分类">
+            <option value="auto">自动识别类别</option>
+            <option value="godan">五段动词（一类）</option>
+            <option value="ichidan">一段动词（二类）</option>
+            <option value="kuru">カ变动词（来る）</option>
+            <option value="suru">サ变动词（する）</option>
+          </select>
+          <button id="btn-verb-quiz-toggle" type="button" class="pill-btn">动词变形自测</button>
+        </div>
+        <div id="jp-verb-study-wrap">
+          <div id="jp-verb-meta" class="kana-info-banner"></div>
+          <div id="jp-verb-forms" class="verb-forms-grid" style="margin-top:12px;"></div>
+          <div class="lexicon-head" style="margin-top:14px;">常用高频动词与五段陷阱词速选</div>
+          <div id="jp-verb-presets" class="verb-presets-wrap" style="margin-top:8px;"></div>
+        </div>
+        <div id="jp-verb-quiz" class="quiz-panel" hidden></div>
+      </div>
+
+      <!-- 子模块 4：高频实用场景句卡 -->
+      <div id="jp-pane-scene" class="jp-pane" hidden>
+        <div class="jp-toolbar">
+          <div id="jp-scene-cats" class="jp-accent-bar"></div>
+          <div class="sub-group">
+            <input id="jp-scene-search" class="jp-search-mini" type="search" placeholder="搜索日语/中文/语法..." aria-label="搜索场景句卡" />
+            <button id="btn-export-jp-csv" type="button" class="pill-btn">导出日语 Anki CSV</button>
+          </div>
+        </div>
+        <div id="jp-scene-list" class="scene-list-wrap"></div>
+      </div>
+
+      <!-- 子模块 5：内容库管理、手录新增、AI造包与远程热更新 -->
+      <div id="jp-pane-packs" class="jp-pane" hidden>
+        <div id="jp-pack-stats" class="kana-info-banner"></div>
+
+        <!-- 1. 在线词典速查与一键收藏（联网可用，断网自动保留离线库） -->
+        <section class="pack-section">
+          <div class="pack-section-head">
+            <h3>在线查词并一键收进离线词库</h3>
+            <span class="pack-sub-note">支持输入日文汉字、假名或英文关键词</span>
+          </div>
+          <div class="jp-toolbar">
+            <input id="jp-dict-query" class="jp-text-input" type="text" placeholder="输入任意日语词（如 頑張る / ありがとう / 音楽）" />
+            <button id="btn-dict-lookup" type="button" class="pill-btn is-coral">查词</button>
+          </div>
+          <div id="jp-dict-results" class="dict-results"></div>
+        </section>
+
+        <!-- 2. 手动快速添加新词条或句卡 -->
+        <section class="pack-section">
+          <div class="pack-section-head">
+            <h3>手动添加个人学习词条</h3>
+            <div id="add-kind-seg" class="segmented-control">
+              <button type="button" class="seg-tab is-active" data-add-kind="scene">+ 场景句卡</button>
+              <button type="button" class="seg-tab" data-add-kind="pitch">+ 声调词</button>
+              <button type="button" class="seg-tab" data-add-kind="verb">+ 动词</button>
+            </div>
+          </div>
+
+          <form id="form-add-scene" class="pack-form">
+            <div class="pack-form-grid">
+              <input id="add-sc-jp" class="jp-text-input" type="text" placeholder="日语原句（必填，如 今日もお疲れ様！）" required />
+              <input id="add-sc-kana" class="jp-text-input" type="text" placeholder="纯假名读音（可选，用于声调合成）" />
+              <input id="add-sc-zh" class="jp-text-input" type="text" placeholder="中文释义（必填）" required />
+              <input id="add-sc-cat" class="jp-text-input" type="text" placeholder="分类标签（如 动漫台词 / N4语法）" value="我的收藏" />
+            </div>
+            <input id="add-sc-tip" class="jp-text-input" type="text" placeholder="语法笔记或易错点提醒（可选）" />
+            <div class="pack-form-actions">
+              <button type="submit" class="pill-btn is-coral">保存到场景句卡库</button>
+            </div>
+          </form>
+
+          <form id="form-add-pitch" class="pack-form" hidden>
+            <div class="pack-form-grid">
+              <input id="add-pa-kanji" class="jp-text-input" type="text" placeholder="词形（如 言葉）" required />
+              <input id="add-pa-kana" class="jp-text-input" type="text" placeholder="假名（必填，如 ことば）" required />
+              <input id="add-pa-accent" class="jp-text-input" type="number" min="0" max="12" value="0" placeholder="声调核型（0=平板, 1=头高...）" />
+              <input id="add-pa-meaning" class="jp-text-input" type="text" placeholder="中文释义（如 话语/语言）" required />
+            </div>
+            <div class="pack-form-actions">
+              <button type="submit" class="pill-btn is-coral">保存到声调词库</button>
+            </div>
+          </form>
+
+          <form id="form-add-verb" class="pack-form" hidden>
+            <div class="pack-form-grid">
+              <input id="add-vb-kanji" class="jp-text-input" type="text" placeholder="动词书写（如 探す）" required />
+              <input id="add-vb-kana" class="jp-text-input" type="text" placeholder="假名辞书形（必填，如 さがす）" required />
+              <select id="add-vb-group" class="glass-select" style="max-width:none;height:38px;">
+                <option value="auto">自动识别类别</option>
+                <option value="godan">五段动词</option>
+                <option value="ichidan">一段动词</option>
+                <option value="suru">サ变动词</option>
+                <option value="kuru">カ变动词</option>
+              </select>
+              <input id="add-vb-meaning" class="jp-text-input" type="text" placeholder="中文释义（如 寻找）" required />
+            </div>
+            <div class="pack-form-actions">
+              <button type="submit" class="pill-btn is-coral">保存到动词库</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- 3. 开放 JSON 内容包热合并、AI 造包与远程 URL 订阅 -->
+        <section class="pack-section">
+          <div class="pack-section-head">
+            <h3>无限扩容：导入 JSON 内容包 / AI 生成 / 远程同步</h3>
+            <div class="sub-group">
+              <button id="btn-copy-ai-prompt" type="button" class="pill-btn">复制 AI 造包提示词</button>
+              <button id="btn-import-pack-file" type="button" class="pill-btn">导入 .json 文件</button>
+            </div>
+          </div>
+          <textarea id="jp-pack-json-input" class="pack-textarea" rows="4" placeholder='将 AI 生成或他人分享的 JSON 内容包粘贴到这里，点击下方「校验并合并入库」即可永久扩容...'></textarea>
+          <div class="pack-form-actions">
+            <button id="btn-merge-pack-text" type="button" class="pill-btn is-coral">校验并合并入库</button>
+            <button id="btn-export-custom-pack" type="button" class="pill-btn">导出我的扩展包 (.json)</button>
+            <button id="btn-clear-custom-pack" type="button" class="mini-pill">清空自定义扩展</button>
+          </div>
+
+          <div class="remote-sync-block">
+            <div class="pack-sub-title">内置可选专题包（一键热合并）</div>
+            <div id="jp-builtin-packs" class="builtin-packs-row"></div>
+          </div>
+
+          <div class="remote-sync-block">
+            <div class="pack-sub-title">远程内容包订阅与自动同步</div>
+            <div class="remote-sync-row">
+              <input id="jp-remote-url" class="jp-text-input" type="url" placeholder="粘贴远程 HTTPS 内容包地址（.json）拉取并订阅" />
+              <button id="btn-fetch-remote-pack" type="button" class="pill-btn">拉取并订阅</button>
+            </div>
+            <div class="pack-form-actions">
+              <button id="btn-sync-all-subs" type="button" class="mini-pill">同步全部订阅</button>
+              <button id="btn-toggle-auto-sync" type="button" class="mini-pill">启动自动同步：开</button>
+            </div>
+            <div id="jp-sub-list" class="sub-list"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </div>
+
+  <!-- iOS 原生风格底部弹出液态玻璃抽屉（Bottom Sheet：切素材、调切句灵敏度、比对模式与导出） -->
+  <div id="sheet-backdrop" class="sheet-backdrop" hidden>
+    <aside id="studio-sheet" class="studio-sheet" role="dialog" aria-modal="true" aria-label="素材、断句与导出">
+      <div class="sheet-handle-bar" aria-hidden="true"><span></span></div>
+      <div class="sheet-head">
+        <span>素材、断句与导出</span>
+        <button id="btn-close-sheet" type="button" class="icon-btn" aria-label="关闭抽屉">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="sheet-body">
+        <div class="sheet-group">
+          <label class="sheet-label" for="demo-select-sheet">切换内置示范素材</label>
+          <select id="demo-select-sheet" class="glass-select sheet-select">
+            <option value="jp-pitch">示范 1：日语高低音调</option>
+            <option value="en-intonation">示范 2：英语重音与升降调</option>
+            <option value="vocal-pitch">示范 3：视唱练耳音准阶梯</option>
+          </select>
+        </div>
+
+        <div class="sheet-group">
+          <div class="sheet-label-row">
+            <span>自动停顿切句灵敏度</span>
+            <strong id="sens-val">55%</strong>
+          </div>
+          <input id="sens-range" class="liquid-range" type="range" min="0.15" max="0.90" step="0.05" value="0.55" aria-label="停顿切句灵敏度" />
+        </div>
+
+        <div class="sheet-group mobile-only-block">
+          <span class="sheet-label">语调比对模式</span>
+          <div class="segmented-control sheet-seg">
+            <button id="mode-relative-m" type="button" class="seg-tab is-active">相对语调（跨男女声）</button>
+            <button id="mode-absolute-m" type="button" class="seg-tab">绝对音准</button>
+          </div>
+        </div>
+
+        <div class="sheet-group">
+          <span class="sheet-label">导入、句子微调与复习导出</span>
+          <div class="sheet-action-grid">
+            <button id="btn-s-import-media" type="button" class="pill-btn">导入本地音视频</button>
+            <button id="btn-s-import-sub" type="button" class="pill-btn">导入字幕 / LRC</button>
+            <button id="btn-s-import-rec" type="button" class="pill-btn">导入跟读录音</button>
+            <button id="btn-s-export-wav" type="button" class="pill-btn">导出本句 WAV</button>
+            <button id="btn-s-save-scene" type="button" class="pill-btn">存为日语真人句卡</button>
+            <button id="btn-s-export-csv" type="button" class="pill-btn">导出 Anki CSV</button>
+            <button id="btn-s-split" type="button" class="pill-btn">在光标处拆分</button>
+            <button id="btn-s-merge" type="button" class="pill-btn">与下句合并</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 拖拽文件覆盖层 -->
+  <div id="drop-overlay" class="drop-overlay" hidden>松手导入本地音视频，自动切句并提取语调曲线</div>
+
+  <!-- 手机局域网扫码直连浮层 -->
+  <div id="lan-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="lan-modal-title">
+      <div class="modal-head">
+        <span id="lan-modal-title">在 iPhone 上使用语调叠影工坊</span>
+        <button id="btn-close-lan" type="button" class="icon-btn" aria-label="关闭弹窗">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="lan-qr-box" class="lan-qr-box"></div>
+        <div class="lan-url-row">
+          <input id="lan-url-input" class="lan-url-input" type="text" placeholder="输入局域网或 HTTPS 网址" />
+          <button id="btn-copy-lan" type="button" class="pill-btn">复制地址</button>
+        </div>
+        <p id="lan-hint" class="lan-hint"></p>
+        <ol class="lan-steps">
+          <li>保持电脑与 iPhone 在同一 Wi-Fi 下，用相机扫码即可在 Safari 精听切句与复读。</li>
+          <li>如需在 iPhone 上使用<strong>实时麦克风跟读录音</strong>与离线独立 App，按《iPhone离线安装指南.md》部署至免费 HTTPS 后添加到主屏幕。</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
