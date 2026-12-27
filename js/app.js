@@ -17,6 +17,14 @@
   const PREF_KEY = 'shadow_pitch_lab_prefs_v1';
   const NOTES_KEY = 'shadow_pitch_lab_notes_v1';
 
+  const PALETTE_META = {
+    indigo: { label: '青瓷靛', light: '#F5F7FA', dark: '#141619' },
+    matcha: { label: '若竹绿', light: '#F5F7F5', dark: '#141618' },
+    ink: { label: '素墨灰', light: '#F6F6F5', dark: '#141517' },
+    wisteria: { label: '淡藤紫', light: '#F7F6FA', dark: '#151519' },
+    vermilion: { label: '暖纸朱', light: '#F7F4EE', dark: '#161618' },
+  };
+
   const prefs = loadPrefs();
   const savedNotes = loadNotes();
 
@@ -74,15 +82,13 @@
   function loadPrefs() {
     try {
       const p = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
-      if (p.themeMode === 'dark' || p.themeMode === 'light' || p.themeMode === 'system') {
-        return { themeMode: p.themeMode };
-      }
-      if (p.theme === 'dark' || p.theme === 'light') {
-        return { themeMode: p.theme };
-      }
-      return { themeMode: 'system' };
+      const themeMode = (p.themeMode === 'dark' || p.themeMode === 'light' || p.themeMode === 'system')
+        ? p.themeMode
+        : (p.theme === 'dark' || p.theme === 'light' ? p.theme : 'system');
+      const palette = PALETTE_META[p.palette] ? p.palette : 'indigo';
+      return { themeMode, palette };
     } catch (_) {
-      return { themeMode: 'system' };
+      return { themeMode: 'system', palette: 'indigo' };
     }
   }
 
@@ -136,6 +142,9 @@
     btnCloseSheet: document.getElementById('btn-close-sheet'),
     sheetBackdrop: document.getElementById('sheet-backdrop'),
     btnTheme: document.getElementById('btn-theme'),
+    themePopover: document.getElementById('theme-popover'),
+    themeModeSeg: document.getElementById('theme-mode-seg'),
+    themePaletteGrid: document.getElementById('theme-palette-grid'),
 
     // 字幕、来源与词块区
     sourceTitleDisplay: document.getElementById('source-title-display'),
@@ -270,22 +279,52 @@
 
   function applyTheme() {
     const resolved = resolveEffectiveTheme();
+    const paletteKey = PALETTE_META[prefs.palette] ? prefs.palette : 'indigo';
+    const palInfo = PALETTE_META[paletteKey];
     document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.setAttribute('data-palette', paletteKey);
     if (el.metaTheme) {
-      el.metaTheme.setAttribute('content', resolved === 'dark' ? '#161719' : '#F7F4EE');
+      el.metaTheme.setAttribute('content', resolved === 'dark' ? palInfo.dark : palInfo.light);
     }
     const statusMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
     if (statusMeta) {
       statusMeta.setAttribute('content', resolved === 'dark' ? 'black-translucent' : 'default');
     }
     if (el.btnTheme) {
-      const modeDesc = prefs.themeMode === 'system'
-        ? `当前跟随系统（${resolved === 'dark' ? '深色' : '浅色'}），点击手动切换`
-        : `当前${resolved === 'dark' ? '深色' : '浅色'}模式，点击切换`;
+      const modeDesc = `配色：${palInfo.label} / ${prefs.themeMode === 'system' ? `跟随系统（${resolved === 'dark' ? '深色' : '浅色'}）` : (resolved === 'dark' ? '深色' : '浅色')}`;
       el.btnTheme.title = modeDesc;
       el.btnTheme.setAttribute('aria-label', modeDesc);
     }
+    if (el.themeModeSeg) {
+      el.themeModeSeg.querySelectorAll('[data-theme-mode]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.getAttribute('data-theme-mode') === prefs.themeMode);
+      });
+    }
+    if (el.themePaletteGrid) {
+      el.themePaletteGrid.querySelectorAll('[data-palette-opt]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.getAttribute('data-palette-opt') === paletteKey);
+      });
+    }
     redrawAllCanvases();
+  }
+
+  function closeThemePopover() {
+    if (!el.themePopover) return;
+    el.themePopover.hidden = true;
+    if (el.btnTheme) el.btnTheme.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleThemePopover() {
+    if (!el.themePopover) {
+      const cur = resolveEffectiveTheme();
+      prefs.themeMode = cur === 'dark' ? 'light' : 'dark';
+      savePrefs();
+      applyTheme();
+      return;
+    }
+    const nextHidden = !el.themePopover.hidden;
+    el.themePopover.hidden = nextHidden;
+    if (el.btnTheme) el.btnTheme.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
   }
 
   function openSheet() { el.sheetBackdrop.hidden = false; }
@@ -1568,12 +1607,50 @@
   el.btnCloseSheet.addEventListener('click', closeSheet);
   el.sheetBackdrop.addEventListener('click', (e) => { if (e.target === el.sheetBackdrop) closeSheet(); });
 
-  el.btnTheme.addEventListener('click', () => {
-    const cur = resolveEffectiveTheme();
-    prefs.themeMode = cur === 'dark' ? 'light' : 'dark';
-    savePrefs();
-    applyTheme();
-    showToast(prefs.themeMode === 'dark' ? '已切换为深色外观' : '已切换为浅色外观');
+  el.btnTheme.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleThemePopover();
+  });
+
+  if (el.themeModeSeg) {
+    el.themeModeSeg.querySelectorAll('[data-theme-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = btn.getAttribute('data-theme-mode');
+        if (m === 'system' || m === 'light' || m === 'dark') {
+          prefs.themeMode = m;
+          savePrefs();
+          applyTheme();
+          const labels = { system: '跟随系统', light: '浅色外观', dark: '深色外观' };
+          showToast(`已切换为${labels[m]}`);
+        }
+      });
+    });
+  }
+
+  if (el.themePaletteGrid) {
+    el.themePaletteGrid.querySelectorAll('[data-palette-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-palette-opt');
+        if (PALETTE_META[key]) {
+          prefs.palette = key;
+          savePrefs();
+          applyTheme();
+          showToast(`已切换配色：${PALETTE_META[key].label}`);
+        }
+      });
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!el.themePopover || el.themePopover.hidden) return;
+    if (el.themePopover.contains(e.target) || (el.btnTheme && el.btnTheme.contains(e.target))) return;
+    closeThemePopover();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && el.themePopover && !el.themePopover.hidden) {
+      closeThemePopover();
+    }
   });
 
   if (window.matchMedia) {

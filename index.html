@@ -7,16 +7,20 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ひとこと" />
-  <meta id="meta-theme-color" name="theme-color" content="#F7F4EE" />
+  <meta id="meta-theme-color" name="theme-color" content="#F5F7FA" />
   <script>
     (function () {
       try {
         var raw = JSON.parse(localStorage.getItem('shadow_pitch_lab_prefs_v1') || '{}');
         var mode = raw.themeMode || raw.theme || 'system';
+        var palette = raw.palette || 'indigo';
+        var valid = { indigo: ['#F5F7FA', '#141619'], matcha: ['#F5F7F5', '#141618'], ink: ['#F6F6F5', '#141517'], wisteria: ['#F7F6FA', '#151519'], vermilion: ['#F7F4EE', '#161618'] };
+        if (!valid[palette]) palette = 'indigo';
         var dark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-palette', palette);
         var m = document.getElementById('meta-theme-color');
-        if (m) m.setAttribute('content', dark ? '#161719' : '#F7F4EE');
+        if (m) m.setAttribute('content', dark ? valid[palette][1] : valid[palette][0]);
       } catch (e) {}
     })();
   </script>
@@ -119,11 +123,49 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>
         </button>
 
-        <button id="btn-theme" type="button" class="icon-btn" title="切换暖阳/暗夜主题" aria-label="切换主题">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        <button id="btn-theme" type="button" class="icon-btn topbar-theme-btn" title="切换配色与明暗外观" aria-label="切换配色与明暗外观" aria-expanded="false" aria-controls="theme-popover">
+          <span class="theme-btn-dot" aria-hidden="true"></span>
+          <span>配色</span>
         </button>
       </div>
     </header>
+
+    <!-- 顶栏弹出：外观明暗与 5 套自选配色面板 -->
+    <div id="theme-popover" class="theme-popover" role="dialog" aria-label="配色与明暗外观" hidden>
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">明暗外观</div>
+        <div id="theme-mode-seg" class="segmented-control theme-mode-seg" role="group" aria-label="明暗模式">
+          <button type="button" class="seg-tab" data-theme-mode="system">跟随系统</button>
+          <button type="button" class="seg-tab" data-theme-mode="light">浅色</button>
+          <button type="button" class="seg-tab" data-theme-mode="dark">深色</button>
+        </div>
+      </div>
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">配色方案</div>
+        <div id="theme-palette-grid" class="theme-palette-grid" role="group" aria-label="配色方案">
+          <button type="button" class="theme-palette-btn" data-palette-opt="indigo">
+            <span class="palette-swatch is-indigo" aria-hidden="true"></span>
+            <span>青瓷靛</span>
+          </button>
+          <button type="button" class="theme-palette-btn" data-palette-opt="matcha">
+            <span class="palette-swatch is-matcha" aria-hidden="true"></span>
+            <span>若竹绿</span>
+          </button>
+          <button type="button" class="theme-palette-btn" data-palette-opt="ink">
+            <span class="palette-swatch is-ink" aria-hidden="true"></span>
+            <span>素墨灰</span>
+          </button>
+          <button type="button" class="theme-palette-btn" data-palette-opt="wisteria">
+            <span class="palette-swatch is-wisteria" aria-hidden="true"></span>
+            <span>淡藤紫</span>
+          </button>
+          <button type="button" class="theme-palette-btn" data-palette-opt="vermilion">
+            <span class="palette-swatch is-vermilion" aria-hidden="true"></span>
+            <span>暖纸朱</span>
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- ==================== 视图 1：首页（极简三态阅读与盲听入口） ==================== -->
     <section id="view-home" class="page-view home-view" aria-label="首页">
