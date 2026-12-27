@@ -66,6 +66,7 @@
         <nav id="desktop-main-nav" class="segmented-control view-switcher desktop-nav-group" role="tablist" aria-label="主导航">
           <button type="button" class="seg-tab is-active" data-nav="home">首页</button>
           <button type="button" class="seg-tab" data-nav="listen">精听</button>
+          <button type="button" class="seg-tab" data-nav="lab">跟读</button>
           <button type="button" class="seg-tab" data-nav="review">
             <span>复习</span>
             <span id="nav-due-badge-desktop" class="nav-count-badge" hidden>0</span>
@@ -107,6 +108,10 @@
         <button id="btn-lan-qr" type="button" class="icon-btn desktop-only" title="iPhone 扫码打开">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
           <span>手机</span>
+        </button>
+
+        <button id="btn-quick-lookup" type="button" class="icon-btn" title="查词与声调" aria-label="查词与声调">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         </button>
 
         <button id="btn-open-sheet" type="button" class="icon-btn" title="素材、断句灵敏度与导出抽屉" aria-label="打开素材与设置抽屉">
@@ -237,9 +242,12 @@
           <button id="btn-study-loop" type="button" class="home-outline-btn">循环：关</button>
         </div>
 
-        <!-- 建卡后下一步引导条（默认隐藏，把用户留在学习流里） -->
+        <!-- 建卡后下一步引导条（默认隐藏，数秒后自动收起，把用户留在学习流里） -->
         <div id="study-post-card-bar" class="study-post-card-bar" hidden>
-          <div id="study-post-card-msg" class="study-post-card-msg"></div>
+          <div class="study-post-card-head">
+            <div id="study-post-card-msg" class="study-post-card-msg"></div>
+            <button id="btn-post-card-dismiss" type="button" class="study-post-card-close" aria-label="关闭提示">×</button>
+          </div>
           <div class="study-post-card-actions">
             <button id="btn-post-card-replay" type="button" class="home-assist-btn">再听一遍</button>
             <button id="btn-post-card-next" type="button" class="home-assist-btn">换下一句</button>
@@ -248,8 +256,8 @@
           </div>
         </div>
 
-        <!-- 本句重点词块与一键加入复习 -->
-        <div class="study-chunks-section">
+        <!-- 本句重点词块与一键加入复习（盲听遮罩开启时一并隐藏） -->
+        <div id="study-chunks-section" class="study-chunks-section">
           <div class="study-section-label">重点词块与易混对比</div>
           <div id="study-chunks-list" class="study-chunks-list"></div>
           <p id="study-tip-text" class="study-tip-text"></p>
@@ -271,11 +279,11 @@
       </section>
     </section>
 
-    <!-- ==================== 二级工作台：语调跟读与音视频切句实验室（按需进入） ==================== -->
+    <!-- ==================== 视图 3：跟读与语调对比模块 ==================== -->
     <main id="theater-stage" class="theater-stage" hidden>
       <div class="lab-return-bar">
-        <button id="btn-lab-back-study" type="button" class="home-assist-btn">返回精听句集</button>
-        <span class="lab-return-hint">语调跟读与音视频切句实验室（二级工具）</span>
+        <button id="btn-lab-back-study" type="button" class="home-assist-btn">切回精听</button>
+        <span class="lab-return-hint">语调曲线对比、交替回听与本地切句</span>
       </div>
       <!-- 1. 当前句台词、来源状态、双预设词块与收藏/建卡分流 -->
       <section class="lyric-hero">
@@ -567,7 +575,7 @@
             <div class="pitch-speak-row">
               <button id="btn-pitch-speak" type="button" class="home-primary-btn pitch-speak-primary">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                <span>听读音</span>
+                <span id="pitch-speak-label">听读音</span>
               </button>
             </div>
           </section>
@@ -679,7 +687,7 @@
       </div>
     </section>
 
-    <!-- 移动端底部固定四格安全区主导航 -->
+    <!-- 移动端底部固定五格安全区主导航 -->
     <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="底部主导航">
       <button type="button" class="bottom-nav-item is-active" data-nav="home">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/></svg>
@@ -688,6 +696,10 @@
       <button type="button" class="bottom-nav-item" data-nav="listen">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2.5-6 5.5-6 8 0s5.5 6 8 0 2.5-4 4-4"/><path d="M2 16c2.5-4 5.5-4 8 0s5.5 4 8 0" opacity="0.55"/></svg>
         <span>精听</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="lab">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+        <span>跟读</span>
       </button>
       <button type="button" class="bottom-nav-item" data-nav="review">
         <span class="bottom-nav-icon-wrap">

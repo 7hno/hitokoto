@@ -56,6 +56,7 @@
     studyRate: 1.0,
     studyPlaying: false,
     postCardBanner: null, // { cardId, targetText }
+    labLoadedSourceId: '',
     libraryCuratedLevel: 'all',
 
     // 复习会话状态
@@ -243,22 +244,82 @@
       null;
   }
 
-  function speakJp(text, rate) {
+  let speakWatchdogTimer = null;
+
+  function cleanDisplaySourceTitle(str) {
+    return String(str || '')
+      .replace(/[（(]\s*(?:Tatoeba|录音)[^）)]*[）)]/gi, '')
+      .replace(/\s*\/\s*Tatoeba.*$/i, '')
+      .trim();
+  }
+
+  function speakJp(text, rate, opts) {
+    const o = opts || {};
+    const onState = typeof o.onStateChange === 'function' ? o.onStateChange : null;
+    const onFallback = typeof o.onUnavailable === 'function' ? o.onUnavailable : null;
     if (!text) return;
+    clearTimeout(speakWatchdogTimer);
+
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      toast('当前浏览器不支持朗读，请使用真实原声或拍调合成');
+      if (onState) onState('idle');
+      if (onFallback) onFallback('当前设备不支持浏览器朗读');
+      else toast('当前浏览器不支持朗读，可直接听句集原声');
       return;
     }
+
     try {
+      refreshJaVoice();
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const hasJaVoice = !!st.jaVoice;
+
+      // 若系统语音列表已加载且明确没有日语语音包，直接给出诚实反馈并走兜底音高
+      if (voices.length > 0 && !hasJaVoice) {
+        if (onState) onState('idle');
+        if (onFallback) onFallback('当前设备未检测到日语系统语音');
+        else toast('当前设备未检测到日语系统语音，请在系统设置中安装日语语音包');
+        return;
+      }
+
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'ja-JP';
       u.rate = rate || 0.92;
-      if (!st.jaVoice) refreshJaVoice();
       if (st.jaVoice) u.voice = st.jaVoice;
+
+      let settled = false;
+      let started = false;
+      const finish = (failed) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(speakWatchdogTimer);
+        if (onState) onState('idle');
+        if (failed) {
+          if (onFallback) onFallback('当前设备未能播报日语语音');
+          else toast('当前设备未能播报日语语音，可检查系统语音设置');
+        }
+      };
+
+      if (onState) onState('playing');
+      u.onstart = () => {
+        started = true;
+        clearTimeout(speakWatchdogTimer);
+        speakWatchdogTimer = setTimeout(() => finish(false), 4500);
+      };
+      u.onend = () => finish(false);
+      u.onerror = () => finish(true);
+
       window.speechSynthesis.speak(u);
+
+      // 若 1 秒内系统朗读未触发启动，说明当前环境无可用日语语音引擎
+      speakWatchdogTimer = setTimeout(() => {
+        if (!started && !window.speechSynthesis.speaking) {
+          finish(true);
+        }
+      }, 1000);
     } catch (_) {
-      toast('语音播报暂不可用');
+      if (onState) onState('idle');
+      if (onFallback) onFallback('语音播报暂不可用');
+      else toast('语音播报暂不可用');
     }
   }
 
@@ -393,10 +454,12 @@
     btnStudyLoop: document.getElementById('btn-study-loop'),
     studyPostCardBar: document.getElementById('study-post-card-bar'),
     studyPostCardMsg: document.getElementById('study-post-card-msg'),
+    btnPostCardDismiss: document.getElementById('btn-post-card-dismiss'),
     btnPostCardReplay: document.getElementById('btn-post-card-replay'),
     btnPostCardNext: document.getElementById('btn-post-card-next'),
     btnPostCardReview: document.getElementById('btn-post-card-review'),
     btnPostCardUndo: document.getElementById('btn-post-card-undo'),
+    studyChunksSection: document.getElementById('study-chunks-section'),
     studyChunksList: document.getElementById('study-chunks-list'),
     studyTipText: document.getElementById('study-tip-text'),
     btnStudyBookmark: document.getElementById('btn-study-bookmark'),
@@ -406,6 +469,7 @@
     studyCatalogList: document.getElementById('study-catalog-list'),
     btnLabBackStudy: document.getElementById('btn-lab-back-study'),
     btnToolsOpenLab: document.getElementById('btn-tools-open-lab'),
+    btnQuickLookup: document.getElementById('btn-quick-lookup'),
 
     // 复习视图
     reviewQueuePill: document.getElementById('review-queue-pill'),
@@ -479,6 +543,7 @@
     pitchNote: document.getElementById('jp-pitch-note'),
     btnPitchSynth: document.getElementById('btn-pitch-play-synth'),
     btnPitchSpeak: document.getElementById('btn-pitch-speak'),
+    pitchSpeakLabel: document.getElementById('pitch-speak-label'),
     btnPitchSendStage: document.getElementById('btn-pitch-send-stage'),
     pitchSearch: document.getElementById('jp-pitch-search'),
     pitchLexiconWrap: document.getElementById('jp-pitch-lexicon'),
@@ -564,6 +629,7 @@
         st.reviewSession.feedback = null;
       }
       if (nextView !== 'listen') {
+        clearTimeout(postCardBannerTimer);
         st.postCardBanner = null;
       }
     }
@@ -579,7 +645,7 @@
       node.hidden = nextView !== 'lab';
     });
 
-    const navHighlight = nextView === 'lab' ? 'listen' : nextView;
+    const navHighlight = nextView;
     [el.desktopMainNav, el.mobileBottomNav].forEach((nav) => {
       if (!nav) return;
       nav.querySelectorAll('[data-nav]').forEach((btn) => {
@@ -592,6 +658,7 @@
     } else if (nextView === 'listen') {
       renderStudyView();
     } else if (nextView === 'lab') {
+      ensureLabHasDefaultSentence();
       if (window.ShadowAppBridge && window.ShadowAppBridge.redraw) {
         requestAnimationFrame(() => window.ShadowAppBridge.redraw());
       }
@@ -757,7 +824,7 @@
     toast('未找到该句本机音频，可点击「进入精听」重新载入');
   }
 
-  function renderHomeDetails(zhText, chunks) {
+  function renderHomeDetails(zhText, chunks, exampleObj) {
     const hasZh = !!(zhText && String(zhText).trim());
     const hasChunks = Array.isArray(chunks) && chunks.length > 0;
     if (!hasZh && !hasChunks) {
@@ -787,6 +854,14 @@
           speakBtn.textContent = '听词音';
           speakBtn.addEventListener('click', () => speakJp(ck.reading || ck.text, 0.88));
           headLine.append(title, speakBtn);
+          if (exampleObj) {
+            const addBtn = document.createElement('button');
+            addBtn.type = 'button';
+            addBtn.className = 'chunk-speak-mini';
+            addBtn.textContent = '+ 加入复习';
+            addBtn.addEventListener('click', () => enrollFromCuratedExample(exampleObj, ck));
+            headLine.appendChild(addBtn);
+          }
           const desc = document.createElement('span');
           desc.textContent = `${ck.meaning}${ck.contrast ? `。${ck.contrast}` : ''}`;
           item.append(headLine, desc);
@@ -868,7 +943,7 @@
     } else if (showRecent) {
       const { last, matchedEx, matchedScene } = recentTarget;
       el.homeContextTag.textContent = '上次精听';
-      el.homeContextIndex.textContent = (matchedEx && matchedEx.title) || last.title || '';
+      el.homeContextIndex.textContent = cleanDisplaySourceTitle((matchedEx && matchedEx.title) || last.title || '');
       if (el.homeSourceLink) el.homeSourceLink.hidden = true;
 
       el.homeDueWrap.hidden = true;
@@ -885,7 +960,7 @@
       // 译文与词解按需展开（默认收起）
       const recentZh = (matchedEx && matchedEx.zh) || (matchedScene && matchedScene.zh) || '';
       const recentChunks = (matchedEx && matchedEx.chunks) || [];
-      renderHomeDetails(recentZh, recentChunks);
+      renderHomeDetails(recentZh, recentChunks, matchedEx);
 
       // 首屏直接提供原地播放键 + 进入精听，避免多跳一步才能听原声
       el.btnHomePrimary.dataset.action = 'play_home_recent';
@@ -915,7 +990,7 @@
       }
 
       // 译文与词解按需展开（默认收起）
-      renderHomeDetails(curEx.zh, curEx.chunks || []);
+      renderHomeDetails(curEx.zh, curEx.chunks || [], curEx);
 
       el.btnHomePrimary.dataset.action = 'play_home_example';
       el.homePrimaryIcon.innerHTML = st.homePlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
@@ -1055,6 +1130,7 @@
 
     el.studyZhText.hidden = maskOn;
     el.studyZhText.textContent = ex.zh || '';
+    if (el.studyChunksSection) el.studyChunksSection.hidden = maskOn;
 
     el.studyPlayIcon.innerHTML = st.studyPlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
     el.studyPlayLabel.textContent = st.studyPlaying ? '暂停播放' : '播放这句';
@@ -1263,12 +1339,34 @@
 
   async function openCuratedExampleInLab(ex, autoPlay) {
     if (!ex || !window.ShadowAppBridge || !window.ShadowAppBridge.loadCuratedExample) return;
+    st.labLoadedSourceId = ex.materialId;
     const resolved = await resolveExampleAudioBlob(ex);
     setMainView('lab');
     await window.ShadowAppBridge.loadCuratedExample(ex, {
       autoPlay: !!autoPlay,
       realBlob: resolved && resolved.isReal ? resolved.blob : null,
     });
+  }
+
+  function ensureLabHasDefaultSentence() {
+    const recent = resolveRecentHomeTarget(st.v02Prefs.lastSession, JP.CURATED_V02_EXAMPLES || []);
+    if (recent && recent.matchedEx) {
+      if (st.labLoadedSourceId !== recent.matchedEx.materialId) {
+        openCuratedExampleInLab(recent.matchedEx, false);
+      }
+      return;
+    }
+    if (recent && recent.matchedScene) {
+      if (st.labLoadedSourceId !== recent.matchedScene.sceneId) {
+        st.labLoadedSourceId = recent.matchedScene.sceneId;
+        openSceneInListenStage(recent.matchedScene, false);
+      }
+      return;
+    }
+    if (!st.labLoadedSourceId) {
+      const fallbackEx = getActiveStudyExample() || (JP.CURATED_V02_EXAMPLES && JP.CURATED_V02_EXAMPLES[0]);
+      if (fallbackEx) openCuratedExampleInLab(fallbackEx, false);
+    }
   }
 
   async function openCuratedExampleInStage(ex, autoPlay) {
@@ -1423,7 +1521,7 @@
       allowDuplicateNewSense: false,
     };
 
-    el.cmSourceInfo.textContent = `出处：${payload.sourceTitle || '当前精听'} / 原句：${parsed.jp}`;
+    el.cmSourceInfo.textContent = `出处：${cleanDisplaySourceTitle(payload.sourceTitle) || '当前精听'} / 原句：${parsed.jp}`;
 
     // 合并示例词块与自动探测候选表达（全部预填四项，且回忆问题不泄露原文；去重时忽略标点差异）
     const normCandKey = (s) => String(s || '').replace(/[。！？!?、,\s「」『』]/g, '').trim();
@@ -1716,7 +1814,13 @@
     if (st.mainView === 'listen') {
       st.postCardBanner = { cardId: newCardId, targetText };
       renderStudyView();
-      toast('已加入盲听复习（1 张），可继续再听一遍或换下一句');
+      clearTimeout(postCardBannerTimer);
+      postCardBannerTimer = setTimeout(() => {
+        if (st.postCardBanner && st.postCardBanner.cardId === newCardId) {
+          st.postCardBanner = null;
+          if (st.mainView === 'listen') renderStudyView();
+        }
+      }, 6500);
     } else {
       toast('已加入 1 张原声盲听卡', {
         label: '撤销建卡',
@@ -2087,7 +2191,7 @@
       metaRow.className = 'review-card-head';
       const srcSpan = document.createElement('span');
       srcSpan.className = 'v02-sub-hint';
-      srcSpan.textContent = `出处：${card.sourceTitle || '本机素材'}`;
+      srcSpan.textContent = `出处：${cleanDisplaySourceTitle(card.sourceTitle) || '本机素材'}`;
       const backToStageBtn = document.createElement('button');
       backToStageBtn.type = 'button';
       backToStageBtn.className = 'mini-pill';
@@ -2141,29 +2245,31 @@
     updateDueBadges();
   }
 
+  let postCardBannerTimer = null;
   let reviewFeedbackTimer = null;
 
   function buildRatingFeedbackCopy(ratingKey, intervalText) {
+    const t = String(intervalText || '').trim();
     if (ratingKey === 'again') {
       return {
-        headline: `没关系，约 ${intervalText} 后再听一遍`,
+        headline: `没关系，约 ${t}后再听一遍`,
         subline: '这条已经排回近期队列，多听一次自然就会熟。',
       };
     }
     if (ratingKey === 'hard') {
       return {
-        headline: `有印象了，${intervalText} 后巩固一次`,
+        headline: `有印象了，${t}后巩固一次`,
         subline: '系统缩短了复习间隔，帮你把卡住的地方钉牢。',
       };
     }
     if (ratingKey === 'easy') {
       return {
-        headline: `很稳，${intervalText} 后再回顾`,
+        headline: `很稳，${t}后再回顾`,
         subline: '一听就会的表达已为你拉长复习间隔。',
       };
     }
     return {
-      headline: `记住了，${intervalText} 后见`,
+      headline: `记住了，${t}后见`,
       subline: '本张已按记忆曲线排好下次盲听时间。',
     };
   }
@@ -2292,7 +2398,7 @@
         tagWrap.className = 'lyric-meta-left';
         const catSpan = document.createElement('span');
         catSpan.className = 'scene-cat-tag';
-        catSpan.textContent = (mat && mat.title) || sc.category || '我的收藏';
+        catSpan.textContent = cleanDisplaySourceTitle((mat && mat.title) || sc.category) || '我的收藏';
 
         const stBadge = document.createElement('span');
         const stVal = clip ? clip.storageStatus : 'none';
@@ -2515,7 +2621,8 @@
 
         const aLine = document.createElement('div');
         aLine.className = 'scene-zh';
-        aLine.textContent = `${c.answer}（出处：${c.sourceTitle || '本机素材'}）`;
+        const cleanCardSrc = cleanDisplaySourceTitle(c.sourceTitle);
+        aLine.textContent = cleanCardSrc ? `${c.answer}（出处：${cleanCardSrc}）` : c.answer;
 
         row.append(head, qLine, aLine);
         el.collectionCardsList.appendChild(row);
@@ -2658,10 +2765,10 @@
 
       const tag = document.createElement('div');
       tag.className = 'kana-row-tag';
-      tag.textContent = row.rowName;
+      tag.textContent = row.row || row.rowName || '';
       rowEl.appendChild(tag);
 
-      row.cells.forEach((cell) => {
+      (row.items || row.cells || []).forEach((cell) => {
         if (!cell) {
           const empty = document.createElement('div');
           empty.className = 'kana-cell is-empty';
@@ -3662,7 +3769,14 @@
     if (!q) { toast('请输入要查询的日语词'); return; }
     el.dictResults.textContent = '正在查询...';
     try {
-      const res = await fetch(`/api/jp-lookup?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/jp-lookup?q=${encodeURIComponent(q)}`, {
+        referrerPolicy: 'same-origin',
+      });
+      if (res.status === 429) {
+        toast('查词太频繁了，请稍等片刻再试（下方先展示离线词库匹配）');
+        renderOfflineDictFallback(q);
+        return;
+      }
       if (!res.ok) { renderOfflineDictFallback(q); return; }
       const data = await res.json();
       if (!data.ok || !Array.isArray(data.items) || data.items.length === 0) {
@@ -3892,8 +4006,17 @@
     });
   }
 
+  if (el.btnPostCardDismiss) {
+    el.btnPostCardDismiss.addEventListener('click', () => {
+      clearTimeout(postCardBannerTimer);
+      st.postCardBanner = null;
+      renderStudyView();
+    });
+  }
+
   if (el.btnPostCardReplay) {
     el.btnPostCardReplay.addEventListener('click', () => {
+      clearTimeout(postCardBannerTimer);
       st.postCardBanner = null;
       renderStudyView();
       playStudyExampleAudio(1.0);
@@ -3902,6 +4025,7 @@
 
   if (el.btnPostCardNext) {
     el.btnPostCardNext.addEventListener('click', () => {
+      clearTimeout(postCardBannerTimer);
       st.postCardBanner = null;
       if (el.btnStudyNext && !el.btnStudyNext.disabled) el.btnStudyNext.click();
       else renderStudyView();
@@ -3910,6 +4034,7 @@
 
   if (el.btnPostCardReview) {
     el.btnPostCardReview.addEventListener('click', () => {
+      clearTimeout(postCardBannerTimer);
       st.postCardBanner = null;
       setMainView('review');
     });
@@ -3917,6 +4042,7 @@
 
   if (el.btnPostCardUndo) {
     el.btnPostCardUndo.addEventListener('click', async () => {
+      clearTimeout(postCardBannerTimer);
       const target = st.postCardBanner;
       st.postCardBanner = null;
       if (!target || !target.cardId) { renderStudyView(); return; }
@@ -4011,6 +4137,16 @@
   }
   if (el.btnLabBackStudy) el.btnLabBackStudy.addEventListener('click', () => setMainView('listen'));
   if (el.btnToolsOpenLab) el.btnToolsOpenLab.addEventListener('click', openLabWithCurrentStudy);
+  if (el.btnQuickLookup) {
+    el.btnQuickLookup.addEventListener('click', () => {
+      setMainView('library');
+      setLibSubTab('tools');
+      setToolSubTab('pitch');
+      if (el.pitchInput) {
+        requestAnimationFrame(() => el.pitchInput.focus());
+      }
+    });
+  }
 
   if (el.btnCloseImportGuide) el.btnCloseImportGuide.addEventListener('click', () => { el.importGuideModal.hidden = true; });
   if (el.btnImportGuideCancel) el.btnImportGuideCancel.addEventListener('click', () => { el.importGuideModal.hidden = true; });
@@ -4157,7 +4293,24 @@
   });
   el.btnPitchSpeak.addEventListener('click', () => {
     pairCompareSeqId += 1;
-    speakJp(st.pitchText, 0.9);
+    const targetText = st.pitchText;
+    const pat = JP.computePitchPattern(JP.splitMorae(targetText), st.pitchAccent);
+    speakJp(targetText, 0.9, {
+      onStateChange: (phase) => {
+        const playing = phase === 'playing';
+        el.btnPitchSpeak.classList.toggle('is-speaking', playing);
+        el.btnPitchSpeak.setAttribute('aria-busy', playing ? 'true' : 'false');
+        if (el.pitchSpeakLabel) el.pitchSpeakLabel.textContent = playing ? '朗读中...' : '听读音';
+      },
+      onUnavailable: (reason) => {
+        if (!pat.unknown && pat.morae.length > 0) {
+          toast(`${reason}，已改播音高走势示意`);
+          playSynthesizedPitch(targetText, pat.morae, pat.levels, pat.particleLevel);
+        } else {
+          toast(`${reason}，请在系统设置中安装日语语音包`);
+        }
+      },
+    });
   });
   el.btnPitchSendStage.addEventListener('click', () => {
     const pat = JP.computePitchPattern(JP.splitMorae(st.pitchText), st.pitchAccent);
@@ -4266,6 +4419,9 @@
     bookmarkStageClip,
     openCreateCardFromStage,
     onStageSessionUpdated: (info) => {
+      if (info && (info.exampleId || info.sceneId || info.sourceId)) {
+        st.labLoadedSourceId = info.exampleId || info.sceneId || info.sourceId;
+      }
       st.v02Prefs.lastSession = info;
       saveV02Prefs();
       if (st.mainView === 'home') renderHome();

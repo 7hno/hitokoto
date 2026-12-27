@@ -235,7 +235,7 @@
     }
     el.toast.classList.add('is-visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), action ? 4800 : 2200);
+    toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), action ? 3800 : 2200);
   }
 
   function getActiveSegment() {
