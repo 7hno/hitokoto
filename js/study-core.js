@@ -1345,6 +1345,130 @@
     };
   }
 
+  function isSameMaterialSet(orderA, orderB) {
+    if (!Array.isArray(orderA) || !Array.isArray(orderB) || orderA.length !== orderB.length) return false;
+    const setB = new Set(orderB);
+    if (setB.size !== orderB.length) return false;
+    const seen = new Set();
+    for (const id of orderA) {
+      if (!setB.has(id) || seen.has(id)) return false;
+      seen.add(id);
+    }
+    return true;
+  }
+
+  /**
+   * 取得当前引导会话应使用的句序（优先保留进行中旧轮的 orderIds 快照，否则使用组当前配置顺序）
+   */
+  function getGuidedSessionOrderIds(setObj, gs) {
+    const canonical = setObj && Array.isArray(setObj.materialIds) ? setObj.materialIds.slice() : [];
+    if (gs && Array.isArray(gs.orderIds) && isSameMaterialSet(gs.orderIds, canonical)) {
+      return gs.orderIds.slice();
+    }
+    return canonical;
+  }
+
+  /**
+   * 组内调序后的旧会话安全恢复（纯函数，先用 setId + materialId 定位，绝不先按旧 index 覆盖 materialId）
+   * - 已有合法 orderIds：沿用原轮顺序并按 materialId 对齐 index
+   * - 升级前旧会话无 orderIds 且 materialId 仍在本组：
+   *   若直接切到新顺序会导致跳过未练句或重练已练句，则优先锁定匹配的 legacyOrders（否则用已练+当前+未练保底），
+   *   让进行中的旧轮按原顺序完整收尾；新开轮次自动使用最新配置顺序
+   * - 若旧 materialId 已失效：安全回退到新顺序第 1 句，并清空与原句绑定的播放资格与临时状态
+   */
+  function reconcileGuidedSession(setObj, gs) {
+    const canonical = setObj && Array.isArray(setObj.materialIds) ? setObj.materialIds.slice() : [];
+    if (!gs || canonical.length === 0) {
+      return { session: gs, orderIds: canonical, repaired: false, fallbackReset: false, usingLegacyOrder: false };
+    }
+    const next = JSON.parse(JSON.stringify(gs));
+    const legacyList = Array.isArray(setObj.legacyOrders)
+      ? setObj.legacyOrders.filter((ord) => isSameMaterialSet(ord, canonical))
+      : [];
+    const curMatId = String(next.materialId || '').trim();
+    const rawIndex = Number.isFinite(Number(next.index)) ? Math.trunc(Number(next.index)) : 0;
+
+    // 1. 小结态：仅补齐 orderIds 供小结列表按当轮顺序展示，不重开步骤
+    if (next.step === 'summary') {
+      let summaryOrder = canonical;
+      if (Array.isArray(next.orderIds) && isSameMaterialSet(next.orderIds, canonical)) {
+        summaryOrder = next.orderIds.slice();
+      } else if (curMatId) {
+        const hitLegacy = legacyList.find((ord) => ord[ord.length - 1] === curMatId);
+        if (hitLegacy && canonical[canonical.length - 1] !== curMatId) {
+          summaryOrder = hitLegacy.slice();
+        }
+      }
+      next.orderIds = summaryOrder;
+      next.index = Math.max(0, Math.min(summaryOrder.length - 1, rawIndex));
+      if (!curMatId || !summaryOrder.includes(curMatId)) {
+        next.materialId = summaryOrder[next.index] || summaryOrder[0];
+      }
+      const usingLegacyOrder = summaryOrder.some((id, idx) => id !== canonical[idx]);
+      return { session: next, orderIds: summaryOrder, repaired: false, fallbackReset: false, usingLegacyOrder };
+    }
+
+    // 2. 旧 materialId 已失效或缺失：安全回退到新顺序第 1 句并清空所有与原句绑定的播放资格
+    if (!curMatId || !canonical.includes(curMatId)) {
+      next.orderIds = canonical.slice();
+      next.index = 0;
+      next.materialId = canonical[0];
+      next.step = 'listen';
+      next.firstRating = null;
+      next.relistenRating = null;
+      next.listenPlayed = false;
+      next.relistenPlayedClean = false;
+      next.usedHint = false;
+      next.cardAddedId = '';
+      next.cardAddedTarget = '';
+      next.inProgress = true;
+      return { session: next, orderIds: next.orderIds, repaired: true, fallbackReset: true, usingLegacyOrder: false };
+    }
+
+    // 3. 已有合法 orderIds 快照：直接沿用并按 materialId 锁定精确 index（不改动步骤与播放态）
+    if (Array.isArray(next.orderIds) && isSameMaterialSet(next.orderIds, canonical)) {
+      const idx = next.orderIds.indexOf(curMatId);
+      const changed = idx !== rawIndex;
+      next.index = idx;
+      const usingLegacyOrder = next.orderIds.some((id, i) => id !== canonical[i]);
+      return { session: next, orderIds: next.orderIds.slice(), repaired: changed, fallbackReset: false, usingLegacyOrder };
+    }
+
+    // 4. 升级前无 orderIds 的进行中旧轮：优先保留原轮顺序不漏句、不重练
+    const newIdx = canonical.indexOf(curMatId);
+    const results = next.results && typeof next.results === 'object' ? next.results : {};
+    const doneIds = new Set(Object.keys(results).filter((id) => canonical.includes(id) && id !== curMatId));
+
+    // 判断若直接切去 canonical 是否会把旧轮已练句甩到后面，或把未练句甩到前面跳过
+    const newOrderHasConflict = (rawIndex !== newIdx)
+      || [...doneIds].some((id) => canonical.indexOf(id) > newIdx)
+      || canonical.slice(0, newIdx).some((id) => !doneIds.has(id));
+
+    let chosenOrder = canonical.slice();
+    if (newOrderHasConflict) {
+      const matchedLegacy = legacyList.find((ord) => ord[rawIndex] === curMatId);
+      if (matchedLegacy) {
+        chosenOrder = matchedLegacy.slice();
+      } else {
+        // 无预置旧序时的保底顺序：已练句在前 + 当前句 + 未练句在后，确保零漏句、不重练
+        const doneBefore = canonical.filter((id) => id !== curMatId && doneIds.has(id));
+        const remainingAfter = canonical.filter((id) => id !== curMatId && !doneIds.has(id));
+        chosenOrder = [...doneBefore, curMatId, ...remainingAfter];
+      }
+    }
+
+    next.orderIds = chosenOrder;
+    next.index = chosenOrder.indexOf(curMatId);
+    const usingLegacyOrder = chosenOrder.some((id, i) => id !== canonical[i]);
+    return {
+      session: next,
+      orderIds: chosenOrder.slice(),
+      repaired: usingLegacyOrder || next.index !== rawIndex,
+      fallbackReset: false,
+      usingLegacyOrder,
+    };
+  }
+
   /**
    * 从自由精听切回引导模式时的目标组与会话保留策略（纯函数）
    * 解决同一句跨多个引导组（如 バス停で待ってるよ。）时，按数组顺序命中首个匹配组冲掉原会话的问题：
@@ -1360,9 +1484,10 @@
     const freeId = String(curFreeId || '').trim();
     const prevSet = prevGs && prevGs.setId ? sets.find((s) => s && s.id === prevGs.setId) || null : null;
     const prevActive = !!(prevGs && prevSet && prevGs.inProgress && prevGs.step !== 'summary');
+    const prevOrderIds = prevSet ? getGuidedSessionOrderIds(prevSet, prevGs) : [];
 
-    if (freeId && prevSet && Array.isArray(prevSet.materialIds)) {
-      const idxInPrev = prevSet.materialIds.indexOf(freeId);
+    if (freeId && prevSet && prevOrderIds.length > 0) {
+      const idxInPrev = prevOrderIds.indexOf(freeId);
       if (idxInPrev >= 0) {
         if (prevActive && prevGs.materialId === freeId) {
           return {
@@ -1380,10 +1505,11 @@
             reason: 'same_active_set',
           };
         }
+        const canonicalIdx = (prevSet.materialIds || []).indexOf(freeId);
         return {
           action: 'start_matched',
           setId: prevSet.id,
-          index: idxInPrev,
+          index: canonicalIdx >= 0 ? canonicalIdx : 0,
           reason: 'same_previous_set',
         };
       }
@@ -1558,6 +1684,8 @@
     applyGuidedOutcomeTransition,
     resolveGuidedSentenceOutcome,
     computeGuidedRoundSummary,
+    getGuidedSessionOrderIds,
+    reconcileGuidedSession,
     resolveGuidedReturnTarget,
     getNextGuidedSet,
     applyGuidedReturnTransition,

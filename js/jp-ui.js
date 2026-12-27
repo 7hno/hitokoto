@@ -210,12 +210,15 @@
       : { dayKey: todayKey, practicedIds: [], breakthroughIds: [], assistedIds: [], addedCardIds: [] };
 
     const rawGuided = raw.guidedSession && typeof raw.guidedSession === 'object' ? raw.guidedSession : null;
-    const guidedSession = rawGuided && rawGuided.setId
+    let guidedSession = rawGuided && rawGuided.setId
       ? {
           sessionId: String(rawGuided.sessionId || StudyCore.createStableId('gs')),
           setId: String(rawGuided.setId),
           index: Math.max(0, Math.trunc(Number(rawGuided.index) || 0)),
           materialId: String(rawGuided.materialId || ''),
+          orderIds: Array.isArray(rawGuided.orderIds) && rawGuided.orderIds.length > 0
+            ? rawGuided.orderIds.map((id) => String(id))
+            : undefined,
           step: ['listen', 'check', 'relisten', 'decide', 'summary'].includes(rawGuided.step) ? rawGuided.step : 'listen',
           firstRating: ['understood', 'partial', 'missed'].includes(rawGuided.firstRating) ? rawGuided.firstRating : null,
           relistenRating: ['got_it', 'with_hint', 'still_fuzzy'].includes(rawGuided.relistenRating) ? rawGuided.relistenRating : null,
@@ -229,6 +232,17 @@
           updatedAt: String(rawGuided.updatedAt || ''),
         }
       : null;
+
+    let guidedNeedsPersist = false;
+    if (guidedSession && Array.isArray(JP.GUIDED_SETS)) {
+      const targetSet = JP.GUIDED_SETS.find((s) => s && s.id === guidedSession.setId);
+      if (targetSet) {
+        const hadOrderIds = Array.isArray(guidedSession.orderIds) && guidedSession.orderIds.length > 0;
+        const rec = StudyCore.reconcileGuidedSession(targetSet, guidedSession);
+        guidedSession = rec.session;
+        if (rec.repaired || !hadOrderIds) guidedNeedsPersist = true;
+      }
+    }
 
     const rawFree = raw.freeStudyState && typeof raw.freeStudyState === 'object' ? raw.freeStudyState : null;
     const freeStudyState = rawFree
@@ -270,7 +284,7 @@
       };
     });
 
-    return {
+    const prefsOut = {
       preset: raw.preset === 'experienced' ? 'experienced' : 'beginner',
       dailyNewLimit: Number.isFinite(Number(raw.dailyNewLimit))
         ? Math.max(0, Math.min(50, Math.trunc(Number(raw.dailyNewLimit))))
@@ -284,6 +298,10 @@
       completedGuidedSets,
       oralAttempts,
     };
+    if (guidedNeedsPersist) {
+      try { localStorage.setItem(V02_PREF_KEY, JSON.stringify(prefsOut)); } catch (_) {}
+    }
+    return prefsOut;
   }
 
   function ensureTodayDailyProgress() {
@@ -1576,10 +1594,13 @@
     return sets.find((s) => s.id === setId) || sets[0];
   }
 
-  function getGuidedExample(setObj, idx) {
-    if (!setObj || !Array.isArray(setObj.materialIds) || setObj.materialIds.length === 0) return null;
-    const clamped = Math.max(0, Math.min(setObj.materialIds.length - 1, idx));
-    const matId = setObj.materialIds[clamped];
+  function getGuidedExample(setObj, idx, orderIdsOverride) {
+    const ids = Array.isArray(orderIdsOverride) && orderIdsOverride.length > 0
+      ? orderIdsOverride
+      : (setObj && Array.isArray(setObj.materialIds) ? setObj.materialIds : []);
+    if (ids.length === 0) return null;
+    const clamped = Math.max(0, Math.min(ids.length - 1, idx));
+    const matId = ids[clamped];
     return (JP.CURATED_V02_EXAMPLES || []).find((e) => e.materialId === matId) || null;
   }
 
@@ -1593,16 +1614,21 @@
     return ex.chunks.find((c) => c.beginnerPick) || ex.chunks[0];
   }
 
-  function createFreshGuidedSession(setId, index, preserveResults, preserveSessionId) {
+  function createFreshGuidedSession(setId, index, preserveResults, preserveSessionId, preserveOrderIds) {
     const setObj = getGuidedSetById(setId);
-    const total = setObj && setObj.materialIds ? setObj.materialIds.length : 0;
+    const canonical = setObj && Array.isArray(setObj.materialIds) ? setObj.materialIds.slice() : [];
+    const orderIds = Array.isArray(preserveOrderIds) && preserveOrderIds.length === canonical.length
+      ? preserveOrderIds.slice()
+      : canonical;
+    const total = orderIds.length;
     const clamped = total > 0 ? Math.max(0, Math.min(total - 1, Number(index) || 0)) : 0;
-    const ex = getGuidedExample(setObj, clamped);
+    const ex = getGuidedExample(setObj, clamped, orderIds);
     return {
       sessionId: preserveSessionId || StudyCore.createStableId('gs'),
       setId: setObj ? setObj.id : 'guided_teru_3',
       index: clamped,
       materialId: ex ? ex.materialId : '',
+      orderIds,
       step: 'listen',
       firstRating: null,
       relistenRating: null,
@@ -1625,14 +1651,17 @@
       gs = createFreshGuidedSession(sets[0].id, 0);
       st.v02Prefs.guidedSession = gs;
       saveV02Prefs();
+      return gs;
     }
     if (!gs.sessionId) gs.sessionId = StudyCore.createStableId('gs');
     const setObj = getGuidedSetById(gs.setId);
-    const total = setObj.materialIds.length;
-    if (gs.index < 0 || gs.index >= total) gs.index = 0;
-    const ex = getGuidedExample(setObj, gs.index);
-    if (ex) gs.materialId = ex.materialId;
-    return gs;
+    const hadOrderIds = Array.isArray(gs.orderIds) && gs.orderIds.length > 0;
+    const reconciled = StudyCore.reconcileGuidedSession(setObj, gs);
+    st.v02Prefs.guidedSession = reconciled.session;
+    if (reconciled.repaired || !hadOrderIds) {
+      saveV02Prefs();
+    }
+    return reconciled.session;
   }
 
   function persistGuidedSession() {
@@ -1687,7 +1716,8 @@
     const gs = ensureActiveGuidedSession();
     if (!gs) return;
     const setObj = getGuidedSetById(gs.setId);
-    const total = setObj ? setObj.materialIds.length : 0;
+    const orderIds = StudyCore.getGuidedSessionOrderIds(setObj, gs);
+    const total = orderIds.length;
     stopLocalPlayer();
     st.guidedPlaying = false;
     st.guidedPeekOpen = false;
@@ -1701,9 +1731,10 @@
       renderStudyView();
       return;
     }
-    const ex = getGuidedExample(setObj, nextIndex);
+    const ex = getGuidedExample(setObj, nextIndex, orderIds);
     gs.index = Math.max(0, nextIndex);
     gs.materialId = ex ? ex.materialId : '';
+    gs.orderIds = orderIds;
     gs.step = 'listen';
     gs.firstRating = null;
     gs.relistenRating = null;
@@ -1758,7 +1789,14 @@
       }
     } else if (nextMode === 'guided') {
       // 同一句支持从「自己精听」切入「带我学一句」：跨组共享句保留原组与步骤，但若自由精听期间暴露过原文/译文，必须失效独立再听资格
-      const prevGs = st.v02Prefs.guidedSession;
+      let prevGs = st.v02Prefs.guidedSession;
+      if (prevGs && prevGs.setId) {
+        const prevSet = getGuidedSetById(prevGs.setId);
+        if (prevSet) {
+          prevGs = StudyCore.reconcileGuidedSession(prevSet, prevGs).session;
+          st.v02Prefs.guidedSession = prevGs;
+        }
+      }
       const curFreeId = prevMode === 'free' ? st.studySelectedId : '';
       const exposedHintDuringFree = prevMode === 'free' && !!st.freeExposedHint;
       const decision = StudyCore.applyGuidedReturnTransition(getGuidedSets(), prevGs, curFreeId, {
@@ -1776,7 +1814,8 @@
           decision.setId,
           decision.index,
           prevGs.results,
-          prevGs.sessionId
+          prevGs.sessionId,
+          prevGs.orderIds
         );
       } else if (decision.action === 'start_matched' && decision.setId) {
         st.v02Prefs.guidedSession = createFreshGuidedSession(decision.setId, decision.index);
@@ -2150,8 +2189,10 @@
     }
 
     const setObj = getGuidedSetById(gs.setId);
-    const total = setObj.materialIds.length;
-    const ex = getGuidedExample(setObj, gs.index);
+    const orderIds = StudyCore.getGuidedSessionOrderIds(setObj, gs);
+    const total = orderIds.length;
+    const isLegacyOrder = orderIds.some((id, idx) => id !== (setObj.materialIds || [])[idx]);
+    const ex = getGuidedExample(setObj, gs.index, orderIds);
     const focusChunk = getGuidedFocusChunk(setObj, ex);
 
     // 渲染组合切换标签
@@ -2201,8 +2242,8 @@
       const activeCardList = (st.studyState.cards || []).filter((c) => !c.archived);
       const activeCardIdSet = new Set(activeCardList.map((c) => c.cardId));
 
-      // 严格按当前组、当前会话的 results 汇总，绝不把历史已有复习卡串入本轮新增
-      const roundSummary = StudyCore.computeGuidedRoundSummary(setObj.materialIds, gs.results, activeCardIdSet);
+      // 严格按当前组、当前会话实际走过的 orderIds 与 results 汇总，绝不把历史已有复习卡串入本轮新增
+      const roundSummary = StudyCore.computeGuidedRoundSummary(orderIds, gs.results, activeCardIdSet);
       const roundPracticed = roundSummary.practiced;
       const roundBreakthrough = roundSummary.breakthrough;
       const roundAssisted = roundSummary.assisted;
@@ -2422,7 +2463,7 @@
                 moreBtn.id = 'btn-oral-reveal-more';
                 moreBtn.type = 'button';
                 moreBtn.className = 'home-link-btn guided-oral-more-btn';
-                moreBtn.textContent = '再看另一种稍微委婉的说法';
+                moreBtn.textContent = task.moreButtonLabel || '还有其他说法吗？';
                 moreBtn.addEventListener('click', () => {
                   st.guidedOralUi[uiKey] = { revealLevel: 2, skipped: false };
                   renderGuidedStage();
@@ -2447,6 +2488,20 @@
                 sNote.className = 'guided-oral-ref-note';
                 sNote.textContent = task.secondaryRef.note || '';
                 sRow.append(sMain, sNote);
+                if (task.secondaryRef.politeLine) {
+                  const pLine = document.createElement('div');
+                  pLine.className = 'guided-oral-ref-subline';
+                  pLine.setAttribute('lang', 'ja');
+                  pLine.textContent = task.secondaryRef.politeLine;
+                  sRow.appendChild(pLine);
+                }
+                if (task.secondaryRef.altLine) {
+                  const aLine = document.createElement('div');
+                  aLine.className = 'guided-oral-ref-subline';
+                  aLine.setAttribute('lang', 'ja');
+                  aLine.textContent = task.secondaryRef.altLine;
+                  sRow.appendChild(aLine);
+                }
                 refBox.appendChild(sRow);
               }
             }
@@ -2829,14 +2884,17 @@
         meaning.textContent = focusChunk.meaning || '';
         focusBox.append(focusHead, meaning);
 
-        if (focusChunk.contrast) {
-          const cont = document.createElement('div');
-          cont.className = 'guided-focus-contrast';
-          cont.textContent = focusChunk.contrast;
-          focusBox.appendChild(cont);
+        const inlineGlossList = setObj.inlineGlosses && Array.isArray(setObj.inlineGlosses[ex.materialId])
+          ? setObj.inlineGlosses[ex.materialId]
+          : [];
+        if (inlineGlossList.length > 0) {
+          const glossEl = document.createElement('div');
+          glossEl.className = 'guided-inline-gloss';
+          glossEl.textContent = `关键词义：${inlineGlossList.join(' / ')}`;
+          focusBox.appendChild(glossEl);
         }
 
-        const bridgeTxt = setObj.stepBridges && setObj.stepBridges[ex.materialId];
+        const bridgeTxt = !isLegacyOrder && setObj.stepBridges ? setObj.stepBridges[ex.materialId] : '';
         if (bridgeTxt) {
           const bridgeEl = document.createElement('p');
           bridgeEl.className = 'guided-bridge-note';
@@ -2844,6 +2902,18 @@
           lbl.textContent = '同组联系：';
           bridgeEl.append(lbl, document.createTextNode(bridgeTxt));
           focusBox.appendChild(bridgeEl);
+        }
+
+        // 结构与易混点沿用折叠区，默认不打断整句与必要词义阅读
+        if (focusChunk.contrast) {
+          const detContrast = document.createElement('details');
+          detContrast.className = 'guided-extra-details';
+          const sumContrast = document.createElement('summary');
+          sumContrast.textContent = '查看结构与易混对照';
+          const pContrast = document.createElement('p');
+          pContrast.textContent = focusChunk.contrast;
+          detContrast.append(sumContrast, pContrast);
+          focusBox.appendChild(detContrast);
         }
 
         const otherChunks = (ex.chunks || []).filter((c) => c.id !== focusChunk.id);

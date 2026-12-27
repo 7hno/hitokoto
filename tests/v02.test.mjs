@@ -443,8 +443,8 @@ await test('9. [v0.3 引导关联 3 句组与真实 nextDueAt 校验] 两组 3 �
   const teru = JP.GUIDED_SETS.find((s) => s.id === 'guided_teru_3');
   const chau = JP.GUIDED_SETS.find((s) => s.id === 'guided_chau_3');
   assert.ok(teru, '缺少首批 〜てる 引导 3 句组');
-  assert.ok(chau, '缺少进阶 ちゃう / どきゃ 引导 3 句组');
-  assert.deepEqual(teru.materialIds, ['tatoeba_3565442', 'tatoeba_1656230', 'tatoeba_2562842']);
+  assert.ok(chau, '缺少 C 组口语缩约引导 3 句组');
+  assert.deepEqual(teru.materialIds, ['tatoeba_2562842', 'tatoeba_1656230', 'tatoeba_3565442']);
   assert.deepEqual(chau.materialIds, ['tatoeba_3169535', 'tatoeba_3169741', 'tatoeba_3569901']);
 
   for (const g of [teru, chau]) {
@@ -759,13 +759,49 @@ await test('12. [实验版 约朋友见面 3 句组、口头题配置与静态�
     assert.ok(ex.chunks.some((c) => c.id === fId), `${matId} 缺少对应焦点词块 ${fId}`);
   }
 
-  // 口头题配置完整：题干 + 两层参考表达（第二层保持随意体说明，description 不泄露原句日文）
+  // 口头题配置完整：题干 + 两层参考表达（第二层保持「明日、空いてる？」与附注，description 不泄露原句日文）
   assert.ok(invite.oralTask && invite.oralTask.id === 'oral_invite_tomorrow_free');
   assert.equal(invite.oralTask.prompt, '周末改到明天，你怎么问朋友有没有空？');
   assert.equal(invite.oralTask.primaryRef.jp, '明日、暇？');
-  assert.equal(invite.oralTask.secondaryRef.jp, '明日、予定ある？');
-  assert.ok(!invite.oralTask.secondaryRef.note.includes('正式') && !invite.oralTask.secondaryRef.note.includes('礼貌'));
+  assert.equal(invite.oralTask.moreButtonLabel, '还有其他说法吗？');
+  assert.equal(invite.oralTask.secondaryRef.jp, '明日、空いてる？');
+  assert.equal(invite.oralTask.secondaryRef.kana, 'あした、あいてる？');
+  assert.equal(invite.oralTask.secondaryRef.politeLine, '礼貌体：明日、空いてますか？');
+  assert.equal(invite.oralTask.secondaryRef.altLine, '也可说：明日、予定ある？');
+  assert.ok(!invite.oralTask.secondaryRef.note.includes('委婉'));
   assert.ok(!invite.description.includes('暇'), '小结规律概括不得直接泄露口头题目标词');
+
+  // 三组共 8 句默认盲听题正面题干精确校验 + 杜绝语法术语考核与旧归纳回退
+  const expectedPrompts = [
+    ['tatoeba_2562842', 'ck_2562842_futteru', '对方想确认外面是什么天气？'],
+    ['tatoeba_1656230', 'ck_1656230_matteru', '说话人在哪里？正在做什么？'],
+    ['tatoeba_3565442', 'ck_3565442_aitemasu', '对方在提醒你什么？'],
+    ['tatoeba_3024516', 'ck_3024516_hima', '对方问的是哪段时间？想确认什么？'],
+    ['tatoeba_3978901', 'ck_3978901_aou', '对方想和你商量明天的什么事？'],
+    ['tatoeba_3169535', 'ck_3169535_okoshichatta', '说话人担心自己做了什么？'],
+    ['tatoeba_3169741', 'ck_3169741_noni', '说话人遇到什么情况，又做了什么？'],
+    ['tatoeba_3569901', 'ck_3569901_yondokya', '说话人后悔之前没有做什么？'],
+  ];
+  for (const [matId, ckId, expectedPrompt] of expectedPrompts) {
+    const ex = JP.CURATED_V02_EXAMPLES.find((e) => e.materialId === matId);
+    const ck = ex.chunks.find((c) => c.id === ckId);
+    assert.equal(ck.prompt, expectedPrompt, `${matId} 盲听正面题干不符`);
+    assert.ok(!/完整形式|书面形式|口语缩约|颜色词/.test(ck.prompt), `${matId} 题干不应考语法术语或泄题`);
+    assert.ok(ck.answer && ck.answer.length > 0);
+  }
+
+  // C 组杜绝错误语法归纳（不写笼统「てしまう -> ちゃった」「ておけば -> どきゃ」、不用行かなきゃ解释けば->きゃ）
+  const chauSet = JP.GUIDED_SETS.find((s) => s.id === 'guided_chau_3');
+  const chauCorpus = JSON.stringify({
+    set: chauSet,
+    items: chauSet.materialIds.map((id) => JP.CURATED_V02_EXAMPLES.find((e) => e.materialId === id)),
+  });
+  assert.ok(!chauCorpus.includes('てしまう -> ちゃった') && !chauCorpus.includes('てしまう -> 〜ちゃった') && !chauCorpus.includes('てしまった -> 〜ちゃった'));
+  assert.ok(!chauCorpus.includes('ておけば -> 〜どきゃ') && !chauCorpus.includes('ておけば -> どきゃ'));
+  assert.ok(!chauCorpus.includes('「〜けば」常压成「〜きゃ」'));
+  assert.ok(chauSet.title.includes('懊恼与后悔'));
+  assert.equal(JP.CURATED_V02_EXAMPLES.find((e) => e.materialId === 'tatoeba_3169741').zh, '明明没钱，却又买了书。');
+  assert.ok(chauCorpus.includes('行かなければ'), '若提及行かなきゃ必须注明来自行かなければ');
 
   // A -> B -> C -> A 顺序循环回归测试：三组均可自然到达
   const step1 = StudyCore.getNextGuidedSet(JP.GUIDED_SETS, 'guided_teru_3');
@@ -859,11 +895,11 @@ await test('13. [跨组返回定位回归测试] バス停で待ってるよ。�
   assert.equal(dAfterSummary.setId, 'guided_invite_3');
   assert.equal(dAfterSummary.index, 2);
 
-  // 13d. 切自由后改选只在 guided_teru_3 里的句子再切回 -> 合理切到 guided_teru_3
+  // 13d. 切自由后改选只在 guided_teru_3 里的句子（tatoeba_3565442，新顺序第 3 句 index=2）再切回 -> 合理切到 guided_teru_3
   const dOtherSet = StudyCore.resolveGuidedReturnTarget(sets, activeInviteGs, 'tatoeba_3565442');
   assert.equal(dOtherSet.action, 'start_matched');
   assert.equal(dOtherSet.setId, 'guided_teru_3');
-  assert.equal(dOtherSet.index, 0);
+  assert.equal(dOtherSet.index, 2);
 
   // 13e. 切自由后看非引导句再切回 -> 回到现有活跃组
   const dNonGuided = StudyCore.resolveGuidedReturnTarget(sets, activeInviteGs, 'tatoeba_224884');
@@ -1001,4 +1037,124 @@ await test('14. [跨组建卡不串小结隔离测试] 在 guided_teru_3 对共�
   assert.equal(inviteSummary2.items[2].cardAddedHere, false);
 });
 
-console.log(`=== 完成：${passed}/14 组 v0.2/v0.3 核心验收测试通过 ===`);
+await test('15. [A 组调序旧进度安全恢复与旧卡不覆盖校验] 旧第1/2/3句恢复绝不覆盖 materialId、不漏句、失效ID清空播放资格', async () => {
+  const teru = JP.GUIDED_SETS.find((s) => s.id === 'guided_teru_3');
+  assert.deepEqual(teru.materialIds, ['tatoeba_2562842', 'tatoeba_1656230', 'tatoeba_3565442']);
+
+  // 15a. 从旧版第 1 句（かばん開いてますよ，旧 index=0）核对步恢复：保留包为第1句，旧轮按 [包, 公交站, 雨] 走完不漏句
+  const legacyFirstCheck = {
+    sessionId: 'gs_old_1',
+    setId: 'guided_teru_3',
+    index: 0,
+    materialId: 'tatoeba_3565442',
+    step: 'check',
+    firstRating: 'partial',
+    relistenRating: null,
+    listenPlayed: true,
+    relistenPlayedClean: false,
+    usedHint: false,
+    inProgress: true,
+    results: { tatoeba_3565442: { firstRating: 'partial', practiced: true } },
+  };
+  const r1 = StudyCore.reconcileGuidedSession(teru, legacyFirstCheck);
+  assert.equal(r1.fallbackReset, false);
+  assert.equal(r1.usingLegacyOrder, true);
+  assert.equal(r1.session.materialId, 'tatoeba_3565442', '绝不能先按旧 index=0 覆盖成雨');
+  assert.equal(r1.session.index, 0);
+  assert.equal(r1.session.step, 'check');
+  assert.equal(r1.session.listenPlayed, true);
+  assert.deepEqual(r1.orderIds, ['tatoeba_3565442', 'tatoeba_1656230', 'tatoeba_2562842']);
+
+  // 15b. 从旧版第 2 句（バス停で待ってるよ，旧 index=1，已练包）恢复：继续走下一句应是雨而非重复练包
+  const legacySecondRelisten = {
+    sessionId: 'gs_old_2',
+    setId: 'guided_teru_3',
+    index: 1,
+    materialId: 'tatoeba_1656230',
+    step: 'relisten',
+    firstRating: 'missed',
+    listenPlayed: true,
+    relistenPlayedClean: true,
+    inProgress: true,
+    results: {
+      tatoeba_3565442: { firstRating: 'understood', practiced: true },
+      tatoeba_1656230: { firstRating: 'missed', practiced: true },
+    },
+  };
+  const r2 = StudyCore.reconcileGuidedSession(teru, legacySecondRelisten);
+  assert.equal(r2.usingLegacyOrder, true);
+  assert.equal(r2.session.materialId, 'tatoeba_1656230');
+  assert.equal(r2.session.index, 1);
+  assert.equal(r2.session.relistenPlayedClean, true);
+  assert.equal(r2.orderIds[2], 'tatoeba_2562842', '下一句必须是未练的雨，不得重练已练的包');
+
+  // 15c. 从旧版第 3 句（雨降ってる？，旧 index=2，已练包与公交站）再听步恢复：保留雨与第3句位置，完成后自然结算3句不重练
+  const legacyThirdRelisten = {
+    sessionId: 'gs_old_3',
+    setId: 'guided_teru_3',
+    index: 2,
+    materialId: 'tatoeba_2562842',
+    step: 'relisten',
+    firstRating: 'partial',
+    listenPlayed: true,
+    relistenPlayedClean: false,
+    inProgress: true,
+    results: {
+      tatoeba_3565442: { firstRating: 'understood', practiced: true },
+      tatoeba_1656230: { firstRating: 'understood', practiced: true },
+      tatoeba_2562842: { firstRating: 'partial', practiced: true },
+    },
+  };
+  const r3 = StudyCore.reconcileGuidedSession(teru, legacyThirdRelisten);
+  assert.equal(r3.usingLegacyOrder, true);
+  assert.equal(r3.session.materialId, 'tatoeba_2562842');
+  assert.equal(r3.session.index, 2);
+  assert.equal(r3.session.step, 'relisten');
+  assert.deepEqual(r3.orderIds, ['tatoeba_3565442', 'tatoeba_1656230', 'tatoeba_2562842']);
+
+  // 15d. 旧 materialId 已失效：安全回退到新顺序第 1 句，并清空所有与原句绑定的播放资格与自评
+  const invalidLegacy = {
+    sessionId: 'gs_old_broken',
+    setId: 'guided_teru_3',
+    index: 1,
+    materialId: 'tatoeba_deleted_999999',
+    step: 'relisten',
+    firstRating: 'partial',
+    listenPlayed: true,
+    relistenPlayedClean: true,
+    usedHint: true,
+    cardAddedId: 'card_stale',
+    inProgress: true,
+    results: {},
+  };
+  const rInvalid = StudyCore.reconcileGuidedSession(teru, invalidLegacy);
+  assert.equal(rInvalid.fallbackReset, true);
+  assert.equal(rInvalid.session.materialId, 'tatoeba_2562842');
+  assert.equal(rInvalid.session.index, 0);
+  assert.equal(rInvalid.session.step, 'listen');
+  assert.equal(rInvalid.session.listenPlayed, false);
+  assert.equal(rInvalid.session.relistenPlayedClean, false);
+  assert.equal(rInvalid.session.firstRating, null);
+  assert.equal(rInvalid.session.cardAddedId, '');
+  assert.deepEqual(rInvalid.orderIds, ['tatoeba_2562842', 'tatoeba_1656230', 'tatoeba_3565442']);
+
+  // 15e. 核对静态素材更新只影响新卡，绝不改写已保存用户旧卡或重置 FSRS 间隔
+  const tOld = new Date('2026-12-20T09:00:00Z');
+  let st = StudyCore.createEmptyStudyState();
+  const oldCardRes = StudyCore.createReviewCard(st, {
+    materialId: 'tatoeba_3565442',
+    sceneId: 'sc_tatoeba_3565442',
+    clipId: 'clip_tatoeba_3565442',
+    targetText: '開いてますよ',
+    prompt: '旧版题目：完整书面形式是什么？',
+    answer: '旧版答案',
+    audioType: 'real_human',
+    audioKind: 'real_human',
+  }, tOld);
+  st = StudyCore.rateReviewCard(oldCardRes.state, oldCardRes.card.cardId, 'good', tOld, 'req_keep_old').state;
+  const savedDue = st.cards[0].fsrsState.due;
+  assert.equal(st.cards[0].prompt, '旧版题目：完整书面形式是什么？');
+  assert.equal(st.cards[0].fsrsState.due, savedDue);
+});
+
+console.log(`=== 完成：${passed}/15 组 v0.2/v0.3 核心验收测试通过 ===`);

@@ -1,7 +1,7 @@
 /**
  * ひとこと（Hitokoto）：Service Worker 离线缓存（联网优先刷新，断网秒回缓存）
  */
-const CACHE_NAME = 'shadow-pitch-lab-v36';
+const CACHE_NAME = 'shadow-pitch-lab-v37';
 const CORE_ASSETS = [
   './',
   './index.html',
