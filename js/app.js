@@ -713,6 +713,7 @@
     }
 
     if (!loadedBlob) {
+      state.audioType = 'synthetic_temp';
       const kanaForSynth = (exampleObj.pitchKana || exampleObj.kana || '').replace(/[、。！？!?\s]/g, '').slice(0, 14);
       const morae = JP ? JP.splitMorae(kanaForSynth) : ['あ', 'い'];
       const levels = morae.map((_, i) => (i === 0 ? 'L' : (i < Math.max(2, Math.floor(morae.length * 0.65)) ? 'H' : 'L')));

@@ -508,7 +508,7 @@ await test('10. [v0.3 P0 引导逻辑严格校验] 播放门禁、异步竞态�
   assert.equal(StudyCore.canCommitGuidedFirstRating(s1), false);
 
   // 10b. 异步播放回调竞态：换句 / 切组 / 过期 reqId 均必须拒绝
-  const snapListen = { reqId: 1, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'listen', peekOpen: false, peekSeq: 0 };
+  const snapListen = { reqId: 1, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'listen', peekOpen: false, peekSeq: 0, audioKind: 'real_human' };
   assert.equal(StudyCore.evaluateGuidedPlaySuccess(s1, snapListen, { currentReqId: 2, currentPeekOpen: false, currentPeekSeq: 0 }).accepted, false);
   assert.equal(StudyCore.evaluateGuidedPlaySuccess(Object.assign({}, s1, { materialId: teruIds[1] }), snapListen, { currentReqId: 1, currentPeekOpen: false, currentPeekSeq: 0 }).reason, 'sentence_changed');
   assert.equal(StudyCore.evaluateGuidedPlaySuccess(Object.assign({}, s1, { sessionId: 'gs_round_2' }), snapListen, { currentReqId: 1, currentPeekOpen: false, currentPeekSeq: 0 }).reason, 'session_changed');
@@ -526,17 +526,17 @@ await test('10. [v0.3 P0 引导逻辑严格校验] 播放门禁、异步竞态�
   assert.equal(StudyCore.canCommitGuidedBlindRelisten(s1, false), false);
 
   // 偷看时原文可见，即使播放也不得赋予盲听资格
-  const snapWhilePeek = { reqId: 3, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: true, peekSeq: 1 };
+  const snapWhilePeek = { reqId: 3, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: true, peekSeq: 1, audioKind: 'cached_real_human' };
   assert.equal(StudyCore.evaluateGuidedPlaySuccess(s1, snapWhilePeek, { currentReqId: 3, currentPeekOpen: true, currentPeekSeq: 1 }).reason, 'peek_invalidated');
   // 偷看期间起播、回调前才关闭遮罩：起播快照 peekOpen=true，依然必须拒绝
   assert.equal(StudyCore.evaluateGuidedPlaySuccess(s1, snapWhilePeek, { currentReqId: 3, currentPeekOpen: false, currentPeekSeq: 1 }).reason, 'peek_invalidated');
   // 隐藏时发起播放，但回调到达前用户展开了偷看（peekSeq 递增）：拒绝
-  const snapBeforePeek = { reqId: 4, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: false, peekSeq: 1 };
+  const snapBeforePeek = { reqId: 4, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: false, peekSeq: 1, audioKind: 'cached_real_human' };
   assert.equal(StudyCore.evaluateGuidedPlaySuccess(s1, snapBeforePeek, { currentReqId: 4, currentPeekOpen: false, currentPeekSeq: 2 }).reason, 'peek_invalidated');
   assert.equal(StudyCore.canCommitGuidedBlindRelisten(s1, false), false);
 
   // 重新遮住后发起独立播放并起播成功：解锁
-  const snapClean = { reqId: 5, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: false, peekSeq: 2 };
+  const snapClean = { reqId: 5, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: false, peekSeq: 2, audioKind: 'cached_real_human' };
   const okRelisten = StudyCore.evaluateGuidedPlaySuccess(s1, snapClean, { currentReqId: 5, currentPeekOpen: false, currentPeekSeq: 2 });
   assert.equal(okRelisten.accepted, true);
   assert.equal(okRelisten.field, 'relistenPlayedClean');
@@ -587,4 +587,153 @@ await test('10. [v0.3 P0 引导逻辑严格校验] 播放门禁、异步竞态�
   assert.equal(sumChauEmpty.added, 0);
 });
 
-console.log(`=== 完成：${passed}/10 组 v0.2/v0.3 核心验收测试通过 ===`);
+await test('11. [v0.3 P0 新增异常路径] 音频三分级与404禁回退合成、再听模糊覆盖首次听懂、借助提示后盲听失败保留事实', async () => {
+  const realEx = { materialId: 'tatoeba_3565442', audioType: 'real_human', audioUrl: './packs/tatoeba/audio/3565442.mp3' };
+  const synthEx = { materialId: 'v02_ex_01', audioType: 'synthetic_temp', audioUrl: '' };
+  const fakeBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' });
+  const fakeSynthBlob = new Blob([new Uint8Array([4, 5, 6])], { type: 'audio/wav' });
+
+  // 11a. 真人原声 / 已缓存真人原声 / 404 缺失（绝不回退合成）/ 固有合成示范音 严格区分
+  const rCached = StudyCore.classifyExampleAudioResolution(realEx, { cachedRealBlob: fakeBlob }, { requireReal: true });
+  assert.equal(rCached.ok, true);
+  assert.equal(rCached.audioKind, 'cached_real_human');
+  assert.equal(rCached.isReal, true);
+  assert.equal(rCached.isCached, true);
+  assert.equal(rCached.canUnlockComprehension, true);
+  assert.equal(rCached.canCreateRecallCard, true);
+
+  const rFetched = StudyCore.classifyExampleAudioResolution(realEx, { fetchedRealBlob: fakeBlob, httpStatus: 200 }, { requireReal: true });
+  assert.equal(rFetched.ok, true);
+  assert.equal(rFetched.audioKind, 'real_human');
+  assert.equal(rFetched.isReal, true);
+  assert.equal(rFetched.isCached, false);
+  assert.equal(rFetched.canUnlockComprehension, true);
+  assert.equal(rFetched.canCreateRecallCard, true);
+
+  // 真人原声 HTTP 404 时，即便传入 syntheticBlob 也绝不回退为合成示范音
+  const r404 = StudyCore.classifyExampleAudioResolution(realEx, { httpStatus: 404, fetchReason: 'http_error', syntheticBlob: fakeSynthBlob }, {});
+  assert.equal(r404.ok, false);
+  assert.equal(r404.blob, null);
+  assert.equal(r404.audioKind, 'unavailable');
+  assert.equal(r404.httpStatus, 404);
+  assert.equal(r404.canUnlockComprehension, false);
+  assert.equal(r404.canCreateRecallCard, false);
+
+  // 固有合成示范句：非 requireReal 时允许示范试听，但绝不可解锁听懂或建立原声盲听卡
+  const rSynth = StudyCore.classifyExampleAudioResolution(synthEx, { syntheticBlob: fakeSynthBlob }, { requireReal: false });
+  assert.equal(rSynth.ok, true);
+  assert.equal(rSynth.audioKind, 'synthetic_demo');
+  assert.equal(rSynth.isReal, false);
+  assert.equal(rSynth.canUnlockComprehension, false);
+  assert.equal(rSynth.canCreateRecallCard, false);
+
+  const rSynthStrict = StudyCore.classifyExampleAudioResolution(synthEx, { syntheticBlob: fakeSynthBlob }, { requireReal: true });
+  assert.equal(rSynthStrict.ok, false);
+  assert.equal(rSynthStrict.audioKind, 'unavailable');
+
+  // 播放门禁：合成示范音 / 不可用 / 缺失 audioKind 全部拒绝解锁
+  const sess = { sessionId: 'gs_audio_test', setId: 'guided_teru_3', materialId: realEx.materialId, step: 'listen', listenPlayed: false, relistenPlayedClean: false };
+  for (const badKind of ['synthetic_demo', 'unavailable', '', undefined]) {
+    const res = StudyCore.evaluateGuidedPlaySuccess(
+      sess,
+      { reqId: 1, sessionId: 'gs_audio_test', materialId: realEx.materialId, step: 'listen', peekOpen: false, peekSeq: 0, audioKind: badKind },
+      { currentReqId: 1, currentPeekOpen: false, currentPeekSeq: 0 }
+    );
+    assert.equal(res.accepted, false);
+    assert.equal(res.reason, 'non_real_audio');
+  }
+
+  // 建卡门禁：合成示范音或 unavailable 严禁创建 audio_recall 盲听复习卡（不改动 FSRS / 卡片列表）
+  const emptyState = StudyCore.createEmptyStudyState();
+  const badCard1 = StudyCore.createReviewCard(emptyState, {
+    clipId: 'clip_synth',
+    targetText: '聴けば聴くほど',
+    prompt: '听原声回忆意思',
+    answer: '越听越……',
+    audioType: 'synthetic_temp',
+  }, new Date());
+  assert.equal(badCard1.ok, false);
+  assert.equal(badCard1.reason, 'synthetic_audio_not_allowed');
+  assert.equal(badCard1.state.cards.length, 0);
+
+  const badCard2 = StudyCore.createReviewCard(emptyState, {
+    clipId: 'clip_404',
+    targetText: '開いてますよ',
+    prompt: '听原声回忆意思',
+    answer: '开着',
+    audioType: 'real_human',
+    audioKind: 'synthetic_demo',
+  }, new Date());
+  assert.equal(badCard2.ok, false);
+  assert.equal(badCard2.reason, 'synthetic_audio_not_allowed');
+  assert.equal(badCard2.state.cards.length, 0);
+
+  // 11b. P0 ②：先选「听懂了」，再遮住提示独立再听后选「还是有点模糊」
+  let recA = StudyCore.applyGuidedOutcomeTransition(null, { type: 'first_rate', rating: 'understood' });
+  assert.equal(recA.firstRating, 'understood');
+  assert.equal(StudyCore.resolveGuidedSentenceOutcome(recA, false).statusText, '本来就听懂');
+
+  recA = StudyCore.applyGuidedOutcomeTransition(recA, { type: 'relisten_fuzzy', firstRating: 'understood' });
+  assert.equal(recA.firstRating, 'understood'); // 保留首次自评作为历史信息
+  assert.equal(recA.relistenRating, 'still_fuzzy');
+  const outAFuzzy = StudyCore.resolveGuidedSentenceOutcome(recA, false);
+  assert.equal(outAFuzzy.outcomeKey, 'relisten_fuzzy_after_understood');
+  assert.equal(outAFuzzy.statusText, '再听仍模糊');
+  assert.ok(outAFuzzy.feedbackHeadline.includes('还是有点模糊'));
+  assert.equal(outAFuzzy.canRetryBlind, true);
+  assert.notEqual(outAFuzzy.statusText, '本来就听懂');
+
+  // 同步检验小结统计与列表标签一致
+  const sumA = StudyCore.computeGuidedRoundSummary(['tatoeba_3565442'], { tatoeba_3565442: recA }, new Set());
+  assert.equal(sumA.practiced, 1);
+  assert.equal(sumA.breakthrough, 0);
+  assert.equal(sumA.assisted, 0);
+  assert.equal(sumA.items[0].statusText, '再听仍模糊');
+
+  // 建卡后标签同样不回退为「本来就听懂」
+  const outAFuzzyCard = StudyCore.resolveGuidedSentenceOutcome(recA, true);
+  assert.equal(outAFuzzyCard.statusText, '再听仍模糊，已加入复习');
+
+  // 首次选「听懂了」后，若改在再听里偷看并选「借助提示懂了」，也由后续再听判断主导
+  const recAHint = StudyCore.applyGuidedOutcomeTransition(
+    StudyCore.applyGuidedOutcomeTransition(null, { type: 'first_rate', rating: 'understood' }),
+    { type: 'relisten_with_hint', firstRating: 'understood' }
+  );
+  assert.equal(recAHint.firstRating, 'understood');
+  assert.equal(StudyCore.resolveGuidedSentenceOutcome(recAHint, false).outcomeKey, 'assisted');
+  assert.equal(StudyCore.resolveGuidedSentenceOutcome(recAHint, false).statusText, '借助提示理解');
+
+  // 11c. ③：借助提示理解后，重新遮住独立盲听失败（选「还是有点模糊」）
+  let recB = StudyCore.applyGuidedOutcomeTransition(null, { type: 'first_rate', rating: 'missed' });
+  recB = StudyCore.applyGuidedOutcomeTransition(recB, { type: 'relisten_with_hint', firstRating: 'missed' });
+  assert.equal(recB.assisted, true);
+
+  recB = StudyCore.applyGuidedOutcomeTransition(recB, { type: 'relisten_fuzzy', firstRating: 'missed' });
+  assert.equal(recB.assisted, true); // 保留已借助提示理解的事实，避免与今日累计打架
+  assert.equal(recB.breakthrough, false);
+  assert.equal(recB.relistenRating, 'still_fuzzy');
+  const outB = StudyCore.resolveGuidedSentenceOutcome(recB, false);
+  assert.equal(outB.outcomeKey, 'assisted_blind_fuzzy');
+  assert.equal(outB.assisted, true);
+  assert.equal(outB.breakthrough, false);
+  assert.equal(outB.canRetryBlind, true);
+  assert.ok(outB.feedbackHeadline.includes('独立盲听仍需练习'));
+  assert.equal(outB.statusText, '借助提示理解（独立盲听仍需练）');
+
+  const sumB = StudyCore.computeGuidedRoundSummary(['tatoeba_1656230'], { tatoeba_1656230: recB }, new Set());
+  assert.equal(sumB.practiced, 1);
+  assert.equal(sumB.breakthrough, 0);
+  assert.equal(sumB.assisted, 1);
+  assert.equal(sumB.items[0].statusText, '借助提示理解（独立盲听仍需练）');
+
+  // 之后若再次遮住独立听懂：升级为撤提示后听懂，严格互斥不再计入 assisted
+  recB = StudyCore.applyGuidedOutcomeTransition(recB, { type: 'relisten_got_it', firstRating: 'missed' });
+  assert.equal(recB.breakthrough, true);
+  assert.equal(recB.assisted, false);
+  const sumBUpgraded = StudyCore.computeGuidedRoundSummary(['tatoeba_1656230'], { tatoeba_1656230: recB }, new Set());
+  assert.equal(sumBUpgraded.breakthrough, 1);
+  assert.equal(sumBUpgraded.assisted, 0);
+  assert.equal(sumBUpgraded.items[0].statusText, '撤提示后听懂');
+});
+
+console.log(`=== 完成：${passed}/11 组 v0.2/v0.3 核心验收测试通过 ===`);

@@ -4584,6 +4584,30 @@ html, body {
   gap: 4px;
 }
 
+.guided-audio-error {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guided-audio-error-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.guided-audio-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
 .guided-enroll-box {
   padding: 14px 16px;
   border-radius: 14px;

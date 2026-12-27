@@ -311,8 +311,19 @@
     if (!targetText) {
       return { ok: false, reason: 'missing_target', state };
     }
-    if (direction === 'audio_recall' && !payload.clipId && !payload.audioSource) {
-      return { ok: false, reason: 'missing_audio', state };
+    if (direction === 'audio_recall') {
+      const resolvedAudioType = String(payload.audioType || 'user_import');
+      const resolvedAudioKind = String(payload.audioKind || '');
+      if (
+        resolvedAudioType === 'synthetic_temp'
+        || resolvedAudioKind === 'synthetic_demo'
+        || resolvedAudioKind === 'unavailable'
+      ) {
+        return { ok: false, reason: 'synthetic_audio_not_allowed', state };
+      }
+      if (!payload.clipId && !payload.audioSource) {
+        return { ok: false, reason: 'missing_audio', state };
+      }
     }
 
     const next = cloneState(state);
@@ -927,7 +938,104 @@
     };
   }
 
-  // ==================== v0.3 引导练习纯逻辑判定与本轮汇总（零副作用，与 FSRS 严格隔离） ====================
+  // ==================== v0.3 音频来源分级与引导练习纯逻辑判定（零副作用，与 FSRS 严格隔离） ====================
+  const REAL_AUDIO_KINDS = new Set(['real_human', 'cached_real_human']);
+
+  function isRealAudioKind(audioKind) {
+    return REAL_AUDIO_KINDS.has(String(audioKind || ''));
+  }
+
+  function canAudioKindUnlockGuidedComprehension(audioKind) {
+    return isRealAudioKind(audioKind);
+  }
+
+  function canAudioKindCreateRecallCard(audioKind) {
+    return isRealAudioKind(audioKind);
+  }
+
+  /**
+   * 统一归类示例句音频解析结果：
+   * - cached_real_human：本地缓存（内存或 AudioStore 非合成切片）的真人原声
+   * - real_human：实时网络获取成功的真人原声
+   * - synthetic_demo：固有合成示范句（仅允许示范试听，不可参与原声听懂统计或建卡）
+   * - unavailable：真人原声获取失败（404/断网等），严禁回退为合成示范音
+   */
+  function classifyExampleAudioResolution(exampleObj, probe, opts) {
+    const o = opts || {};
+    const ex = exampleObj || {};
+    const p = probe || {};
+    const requireReal = !!o.requireReal;
+    const isDeclaredReal = ex.audioType === 'real_human' || (!!ex.audioUrl && ex.audioType !== 'synthetic_temp');
+
+    if (p.cachedRealBlob) {
+      return {
+        ok: true,
+        blob: p.cachedRealBlob,
+        audioKind: 'cached_real_human',
+        isReal: true,
+        isCached: true,
+        canUnlockComprehension: true,
+        canCreateRecallCard: true,
+        reason: 'ok',
+        httpStatus: 0,
+      };
+    }
+
+    if (p.fetchedRealBlob && isDeclaredReal) {
+      return {
+        ok: true,
+        blob: p.fetchedRealBlob,
+        audioKind: 'real_human',
+        isReal: true,
+        isCached: false,
+        canUnlockComprehension: true,
+        canCreateRecallCard: true,
+        reason: 'ok',
+        httpStatus: Number(p.httpStatus) || 200,
+      };
+    }
+
+    if (isDeclaredReal) {
+      return {
+        ok: false,
+        blob: null,
+        audioKind: 'unavailable',
+        isReal: false,
+        isCached: false,
+        canUnlockComprehension: false,
+        canCreateRecallCard: false,
+        reason: p.fetchReason || 'real_audio_unavailable',
+        httpStatus: Number(p.httpStatus) || 0,
+      };
+    }
+
+    if (!requireReal && p.syntheticBlob) {
+      return {
+        ok: true,
+        blob: p.syntheticBlob,
+        audioKind: 'synthetic_demo',
+        isReal: false,
+        isCached: false,
+        canUnlockComprehension: false,
+        canCreateRecallCard: false,
+        reason: 'synthetic_demo_only',
+        httpStatus: 0,
+      };
+    }
+
+    return {
+      ok: false,
+      blob: null,
+      audioKind: requireReal ? 'unavailable' : 'synthetic_demo',
+      isReal: false,
+      isCached: false,
+      canUnlockComprehension: false,
+      canCreateRecallCard: false,
+      reason: requireReal ? 'real_audio_required' : 'audio_unavailable',
+      httpStatus: Number(p.httpStatus) || 0,
+    };
+  }
+
   function evaluateGuidedPlaySuccess(session, snapshot, runtime) {
     if (!session || !snapshot || !runtime) {
       return { accepted: false, reason: 'missing_context' };
@@ -943,6 +1051,9 @@
     }
     if (session.step !== snapshot.step) {
       return { accepted: false, reason: 'step_changed' };
+    }
+    if (!canAudioKindUnlockGuidedComprehension(snapshot.audioKind)) {
+      return { accepted: false, reason: 'non_real_audio' };
     }
     if (snapshot.step === 'listen') {
       return { accepted: true, field: 'listenPlayed' };
@@ -964,6 +1075,234 @@
     return !!(session && session.step === 'relisten' && !guidedPeekOpen && session.relistenPlayedClean === true);
   }
 
+  /**
+   * 统一更新引导单句记录：
+   * - 保留 firstRating 作为历史自评
+   * - 后续有效再听判断（relisten_got_it / relisten_with_hint / relisten_fuzzy）优先决定最终态
+   * - 已借助提示理解后再次独立盲听失败（relisten_fuzzy）保留 assisted=true，确保本轮与今日累计一致
+   */
+  function applyGuidedOutcomeTransition(prevRec, action) {
+    const prev = prevRec && typeof prevRec === 'object' ? Object.assign({}, prevRec) : {};
+    const act = action && typeof action === 'object' ? action : {};
+    const type = String(act.type || '');
+    const cardAddedId = prev.cardAddedId || '';
+
+    if (type === 'first_rate' || type === 'revise_first') {
+      const rating = ['understood', 'partial', 'missed'].includes(act.rating) ? act.rating : null;
+      return {
+        firstRating: rating,
+        relistenRating: null,
+        breakthrough: false,
+        assisted: false,
+        skipped: false,
+        dropped: false,
+        cardAddedId,
+      };
+    }
+
+    if (type === 'relisten_got_it') {
+      const firstRating = act.firstRating !== undefined ? act.firstRating : (prev.firstRating || null);
+      const isBreakthrough = firstRating !== 'understood';
+      return {
+        firstRating,
+        relistenRating: 'got_it',
+        breakthrough: isBreakthrough,
+        assisted: false,
+        skipped: false,
+        dropped: false,
+        cardAddedId,
+      };
+    }
+
+    if (type === 'relisten_with_hint') {
+      const firstRating = act.firstRating !== undefined ? act.firstRating : (prev.firstRating || null);
+      return {
+        firstRating,
+        relistenRating: 'with_hint',
+        breakthrough: false,
+        assisted: true,
+        skipped: false,
+        dropped: false,
+        cardAddedId,
+      };
+    }
+
+    if (type === 'relisten_fuzzy') {
+      const firstRating = act.firstRating !== undefined ? act.firstRating : (prev.firstRating || null);
+      const keepAssisted = prev.assisted === true || prev.relistenRating === 'with_hint';
+      return {
+        firstRating,
+        relistenRating: 'still_fuzzy',
+        breakthrough: false,
+        assisted: keepAssisted,
+        skipped: false,
+        dropped: false,
+        cardAddedId,
+      };
+    }
+
+    if (type === 'drop') {
+      if (prev.breakthrough === true || prev.assisted === true) {
+        return prev;
+      }
+      return {
+        firstRating: prev.firstRating || null,
+        relistenRating: prev.relistenRating || 'still_fuzzy',
+        breakthrough: false,
+        assisted: false,
+        skipped: false,
+        dropped: true,
+        cardAddedId,
+      };
+    }
+
+    if (type === 'skip') {
+      if (prev.firstRating || prev.relistenRating || prev.breakthrough || prev.assisted) {
+        return prev;
+      }
+      return {
+        firstRating: null,
+        relistenRating: null,
+        breakthrough: false,
+        assisted: false,
+        skipped: true,
+        dropped: false,
+        cardAddedId,
+      };
+    }
+
+    return prev;
+  }
+
+  /**
+   * 统一判定单句最终状态、Step 4 反馈文案与小结标签（jp-ui.js 与 study-core.js 唯一真源）
+   */
+  function resolveGuidedSentenceOutcome(rec, cardAddedHere) {
+    const added = !!cardAddedHere;
+    if (!rec || typeof rec !== 'object') {
+      return {
+        outcomeKey: 'unpracticed',
+        practiced: false,
+        breakthrough: false,
+        assisted: false,
+        canRetryBlind: false,
+        statusText: '本轮未练',
+        feedbackHeadline: '',
+        feedbackSubline: '',
+      };
+    }
+
+    const isBreakthrough = rec.breakthrough === true;
+    const isAssisted = !isBreakthrough && (rec.assisted === true || rec.relistenRating === 'with_hint');
+    const isPracticed = !rec.skipped && !!(rec.firstRating || rec.relistenRating || isBreakthrough || isAssisted);
+
+    if (!isPracticed && rec.skipped) {
+      return {
+        outcomeKey: 'skipped',
+        practiced: false,
+        breakthrough: false,
+        assisted: false,
+        canRetryBlind: false,
+        statusText: added ? '已加入复习' : '已跳过',
+        feedbackHeadline: '',
+        feedbackSubline: '',
+      };
+    }
+
+    if (isBreakthrough) {
+      return {
+        outcomeKey: 'breakthrough',
+        practiced: true,
+        breakthrough: true,
+        assisted: false,
+        canRetryBlind: false,
+        statusText: added ? '听懂并已加入复习' : '撤提示后听懂',
+        feedbackHeadline: '这句已经听出来了',
+        feedbackSubline: '刚才还没完全听清，撤掉提示后独立再听已经抓住了。这部分只计入撤提示听懂，不改动盲听复习间隔。',
+      };
+    }
+
+    if (isAssisted && rec.relistenRating === 'still_fuzzy') {
+      return {
+        outcomeKey: 'assisted_blind_fuzzy',
+        practiced: true,
+        breakthrough: false,
+        assisted: true,
+        canRetryBlind: true,
+        statusText: added ? '借助提示并已加入复习' : '借助提示理解（独立盲听仍需练）',
+        feedbackHeadline: '已借助提示看懂，独立盲听仍需练习',
+        feedbackSubline: '这句仍保留在「借助提示理解」记录中（与今日统计一致，不计入撤提示听懂）；撤掉提示后的独立听辨还不稳，建议加入盲听复习或再遮住听一次。',
+      };
+    }
+
+    if (isAssisted) {
+      return {
+        outcomeKey: 'assisted',
+        practiced: true,
+        breakthrough: false,
+        assisted: true,
+        canRetryBlind: true,
+        statusText: added ? '借助提示并已加入复习' : '借助提示理解',
+        feedbackHeadline: '借助提示已经看懂了',
+        feedbackSubline: '这句是对照原文理解的，已单独记为「借助提示理解」，不计入撤提示听懂；可以收进盲听复习，或点下方重新遮住再听一次。',
+      };
+    }
+
+    // 后续有效再听判断优先于首次自评（保留 firstRating === 'understood' 历史，但不覆盖本次模糊结论）
+    if (rec.relistenRating === 'still_fuzzy') {
+      if (rec.firstRating === 'understood' && !rec.dropped) {
+        return {
+          outcomeKey: 'relisten_fuzzy_after_understood',
+          practiced: true,
+          breakthrough: false,
+          assisted: false,
+          canRetryBlind: true,
+          statusText: added ? '再听仍模糊，已加入复习' : '再听仍模糊',
+          feedbackHeadline: '遮住提示再听后，还是有点模糊',
+          feedbackSubline: '首次自评虽然觉得听懂了，但撤掉提示独立再听时仍有卡壳，已按本次再听结果记录。可以把关键词块收进盲听复习，或重新遮住再听一次。',
+        };
+      }
+      const isDrop = rec.dropped === true;
+      return {
+        outcomeKey: isDrop ? 'dropped' : 'still_fuzzy',
+        practiced: true,
+        breakthrough: false,
+        assisted: false,
+        canRetryBlind: true,
+        statusText: added ? '已加入复习' : (isDrop ? '暂先放下' : '再听仍模糊'),
+        feedbackHeadline: '暂时还有点模糊也没关系',
+        feedbackSubline: '可以把卡住的这个词块收进盲听复习隔天再听，也可以直接先放下换下一句。',
+      };
+    }
+
+    if (rec.firstRating === 'understood') {
+      const confirmedByRelisten = rec.relistenRating === 'got_it';
+      return {
+        outcomeKey: 'understood',
+        practiced: true,
+        breakthrough: false,
+        assisted: false,
+        canRetryBlind: false,
+        statusText: added ? '本来就听懂，已加入复习' : '本来就听懂',
+        feedbackHeadline: '意思已经对上了',
+        feedbackSubline: confirmedByRelisten
+          ? '遮住提示独立再听也确认听懂了，可以直接去下一句，或者去跟读打磨语调。'
+          : '这句你本来就能听懂，可以直接去下一句，或者去跟读打磨语调。',
+      };
+    }
+
+    return {
+      outcomeKey: 'practiced',
+      practiced: isPracticed,
+      breakthrough: false,
+      assisted: false,
+      canRetryBlind: true,
+      statusText: added ? '已加入复习' : '已听过',
+      feedbackHeadline: '暂时还有点模糊也没关系',
+      feedbackSubline: '可以把卡住的这个词块收进盲听复习隔天再听，也可以直接先放下换下一句。',
+    };
+  }
+
   function computeGuidedRoundSummary(setMaterialIds, sessionResults, activeCardIds) {
     const ids = Array.isArray(setMaterialIds) ? setMaterialIds : [];
     const results = sessionResults && typeof sessionResults === 'object' ? sessionResults : {};
@@ -978,36 +1317,21 @@
     for (const matId of ids) {
       const rec = results[matId] && typeof results[matId] === 'object' ? results[matId] : null;
       const cardAddedHere = !!(rec && rec.cardAddedId && activeSet.has(rec.cardAddedId));
-      const isBreakthrough = !!(rec && rec.breakthrough === true);
-      const isAssisted = !!(rec && !isBreakthrough && (rec.assisted === true || rec.relistenRating === 'with_hint'));
-      const isPracticed = !!(rec && !rec.skipped && (rec.firstRating || rec.relistenRating || isBreakthrough || isAssisted));
+      const outcome = resolveGuidedSentenceOutcome(rec, cardAddedHere);
 
-      if (isPracticed) practiced += 1;
-      if (isBreakthrough) breakthrough += 1;
-      if (isAssisted) assisted += 1;
+      if (outcome.practiced) practiced += 1;
+      if (outcome.breakthrough) breakthrough += 1;
+      if (outcome.assisted) assisted += 1;
       if (cardAddedHere) added += 1;
-
-      let statusText = '本轮未练';
-      if (cardAddedHere) {
-        if (isBreakthrough) statusText = '听懂并已加入复习';
-        else if (isAssisted) statusText = '借助提示并已加入复习';
-        else statusText = '已加入复习';
-      } else if (rec) {
-        if (isBreakthrough) statusText = '撤提示后听懂';
-        else if (isAssisted) statusText = '借助提示理解';
-        else if (rec.firstRating === 'understood') statusText = '本来就听懂';
-        else if (rec.relistenRating === 'still_fuzzy') statusText = '暂先放下';
-        else if (rec.skipped) statusText = '已跳过';
-        else statusText = '已听过';
-      }
 
       items.push({
         materialId: matId,
-        practiced: isPracticed,
-        breakthrough: isBreakthrough,
-        assisted: isAssisted,
+        outcomeKey: outcome.outcomeKey,
+        practiced: outcome.practiced,
+        breakthrough: outcome.breakthrough,
+        assisted: outcome.assisted,
         cardAddedHere,
-        statusText,
+        statusText: outcome.statusText,
       });
     }
 
@@ -1055,9 +1379,15 @@
     migrateLegacyV1Data,
     buildFullBackupPayload,
     validateAndPreviewBackup,
+    isRealAudioKind,
+    canAudioKindUnlockGuidedComprehension,
+    canAudioKindCreateRecallCard,
+    classifyExampleAudioResolution,
     evaluateGuidedPlaySuccess,
     canCommitGuidedFirstRating,
     canCommitGuidedBlindRelisten,
+    applyGuidedOutcomeTransition,
+    resolveGuidedSentenceOutcome,
     computeGuidedRoundSummary,
   };
 });

@@ -57,6 +57,7 @@
     studyPlaying: false,
     guidedPlaying: false,
     guidedPeekOpen: false,
+    guidedAudioError: null, // { materialId, message, httpStatus }
     cardSubmitting: false,
     postCardBanner: null, // { cardId, targetText }
     labLoadedSourceId: '',
@@ -124,29 +125,53 @@
   let guidedPeekSeq = 0;
   const exampleBlobCache = new Map();
 
-  async function resolveExampleAudioBlob(ex) {
-    if (!ex) return null;
-    if (AudioStore && ex.clipId) {
-      const rec = await AudioStore.getClip(ex.clipId);
-      if (rec && rec.blob) return { blob: rec.blob, isReal: true };
+  async function resolveExampleAudioBlob(ex, opts) {
+    if (!ex) {
+      return StudyCore.classifyExampleAudioResolution(null, {}, opts);
     }
-    if (ex.audioUrl) {
-      if (exampleBlobCache.has(ex.audioUrl)) {
-        return { blob: exampleBlobCache.get(ex.audioUrl), isReal: ex.audioType === 'real_human' };
+    const o = opts || {};
+    const requireReal = !!o.requireReal;
+    const isDeclaredReal = ex.audioType === 'real_human' || (!!ex.audioUrl && ex.audioType !== 'synthetic_temp');
+
+    let cachedRealBlob = null;
+    if (isDeclaredReal && AudioStore && ex.clipId) {
+      const rec = await AudioStore.getClip(ex.clipId);
+      if (rec && rec.blob && (!rec.meta || rec.meta.audioType !== 'synthetic_temp')) {
+        cachedRealBlob = rec.blob;
       }
+    }
+    if (!cachedRealBlob && isDeclaredReal && ex.audioUrl && exampleBlobCache.has(ex.audioUrl)) {
+      cachedRealBlob = exampleBlobCache.get(ex.audioUrl);
+    }
+    if (cachedRealBlob) {
+      return StudyCore.classifyExampleAudioResolution(ex, { cachedRealBlob }, o);
+    }
+
+    if (isDeclaredReal && ex.audioUrl) {
+      let httpStatus = 0;
+      let fetchReason = 'real_audio_unavailable';
       try {
         const res = await fetch(ex.audioUrl);
+        httpStatus = Number(res.status) || 0;
         if (res.ok) {
           const b = await res.blob();
           if (b && b.size > 0) {
             exampleBlobCache.set(ex.audioUrl, b);
-            return { blob: b, isReal: ex.audioType === 'real_human' };
+            return StudyCore.classifyExampleAudioResolution(ex, { fetchedRealBlob: b, httpStatus }, o);
           }
+          fetchReason = 'empty_audio_blob';
+        } else {
+          fetchReason = 'http_error';
         }
-      } catch (_) {}
+      } catch (_) {
+        fetchReason = 'network_error';
+      }
+      // 真人原声获取失败时严禁回退到合成示范音
+      return StudyCore.classifyExampleAudioResolution(ex, { httpStatus, fetchReason }, o);
     }
-    const synth = synthesizeExampleWavBlob(ex);
-    return synth ? { blob: synth, isReal: false } : null;
+
+    const synth = !requireReal ? synthesizeExampleWavBlob(ex) : null;
+    return StudyCore.classifyExampleAudioResolution(ex, { syntheticBlob: synth }, o);
   }
 
   function loadJson(key, fallback) {
@@ -772,6 +797,7 @@
       st.homePlaying = false;
       st.studyPlaying = false;
       st.guidedPlaying = false;
+      st.guidedAudioError = null;
       if (nextView !== 'review') {
         clearTimeout(reviewFeedbackTimer);
         st.reviewSession.feedback = null;
@@ -940,8 +966,8 @@
     const ex = getCurrentHomeExample();
     if (!ex) return;
     const resolved = await resolveExampleAudioBlob(ex);
-    if (!resolved || !resolved.blob) {
-      toast('音频加载失败，请检查网络连接或稍后重试');
+    if (!resolved || !resolved.ok || !resolved.blob) {
+      toast('真人原声加载失败，请检查网络连接后重试或换一句');
       return;
     }
     playHomeBlob(resolved.blob);
@@ -961,7 +987,7 @@
     }
     if (recent.matchedEx) {
       const resolved = await resolveExampleAudioBlob(recent.matchedEx);
-      if (resolved && resolved.blob) {
+      if (resolved && resolved.ok && resolved.blob) {
         playHomeBlob(resolved.blob);
         return;
       }
@@ -1011,8 +1037,13 @@
             const addBtn = document.createElement('button');
             addBtn.type = 'button';
             addBtn.className = 'chunk-speak-mini';
-            addBtn.textContent = '+ 加入复习';
-            addBtn.addEventListener('click', () => enrollFromCuratedExample(exampleObj, ck));
+            if (exampleObj.audioType === 'synthetic_temp') {
+              addBtn.disabled = true;
+              addBtn.textContent = '合成示范暂不建卡';
+            } else {
+              addBtn.textContent = '+ 加入复习';
+              addBtn.addEventListener('click', () => enrollFromCuratedExample(exampleObj, ck));
+            }
             headLine.appendChild(addBtn);
           }
           const desc = document.createElement('span');
@@ -1355,6 +1386,7 @@
     stopLocalPlayer();
     st.guidedPlaying = false;
     st.guidedPeekOpen = false;
+    st.guidedAudioError = null;
     if (nextIndex >= total) {
       gs.step = 'summary';
       gs.inProgress = false;
@@ -1384,6 +1416,7 @@
     stopLocalPlayer();
     st.guidedPlaying = false;
     st.guidedPeekOpen = false;
+    st.guidedAudioError = null;
     st.v02Prefs.studyMode = 'guided';
     if (o.reset || !st.v02Prefs.guidedSession || (setId && st.v02Prefs.guidedSession.setId !== setId) || st.v02Prefs.guidedSession.step === 'summary') {
       st.v02Prefs.guidedSession = createFreshGuidedSession(setId || 'guided_teru_3', index || 0);
@@ -1402,6 +1435,7 @@
     st.studyPlaying = false;
     st.guidedPlaying = false;
     st.guidedPeekOpen = false;
+    st.guidedAudioError = null;
 
     const prevMode = st.v02Prefs.studyMode;
     st.v02Prefs.studyMode = nextMode;
@@ -1456,6 +1490,7 @@
     stopLocalPlayer();
     st.guidedPlaying = false;
     st.guidedPeekOpen = false;
+    st.guidedAudioError = null;
     st.v02Prefs.onboarded = true;
     const gs = st.v02Prefs.guidedSession;
     if (gs) {
@@ -1476,6 +1511,7 @@
       renderGuidedStage();
       return;
     }
+    st.guidedAudioError = null;
     const gs0 = st.v02Prefs.guidedSession;
     const snap = {
       reqId: ++guidedPlaySeq,
@@ -1484,18 +1520,30 @@
       step: gs0 ? gs0.step : '',
       peekOpen: !!st.guidedPeekOpen,
       peekSeq: guidedPeekSeq,
+      audioKind: 'unavailable',
     };
 
     const rate = customRate != null ? customRate : 1.0;
-    const resolved = await resolveExampleAudioBlob(ex);
+    const resolved = await resolveExampleAudioBlob(ex, { requireReal: true });
     // 异步拉取音频期间若已换句、切组、离开或触发新播放请求，立即放弃旧回调
     if (snap.reqId !== guidedPlaySeq) return;
-    if (!resolved || !resolved.blob) {
+    if (!resolved || !resolved.ok || !resolved.blob || !StudyCore.canAudioKindUnlockGuidedComprehension(resolved.audioKind)) {
       st.guidedPlaying = false;
+      const statusSuffix = resolved && resolved.httpStatus ? `（HTTP ${resolved.httpStatus}）` : '';
+      const errMsg = resolved && resolved.reason === 'real_audio_required'
+        ? '这句目前仅有合成示范音，不参与原声听懂统计或建卡，请换一句真人原声练习。'
+        : `真人原声加载失败${statusSuffix}，未解锁听懂自评，也不会用合成示范音替代统计。请重试加载或先换下一句。`;
+      st.guidedAudioError = {
+        materialId: ex.materialId,
+        httpStatus: (resolved && resolved.httpStatus) || 0,
+        message: errMsg,
+      };
       if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
-      toast('音频加载失败，请检查网络连接或稍后重试');
+      toast('真人原声加载失败，请重试或换下一句');
       return;
     }
+
+    snap.audioKind = resolved.audioKind;
 
     // 停掉旧音频但保留当前 reqId 作为最新有效播放请求
     if (activeAudioPlayer) {
@@ -1533,6 +1581,7 @@
         try { a.pause(); } catch (_) {}
         return;
       }
+      st.guidedAudioError = null;
       st.guidedPlaying = true;
       const curGs = st.v02Prefs.guidedSession;
       const verdict = StudyCore.evaluateGuidedPlaySuccess(curGs, snap, {
@@ -1554,6 +1603,11 @@
           activeAudioPlayer = null;
         }
       }
+      st.guidedAudioError = {
+        materialId: ex.materialId,
+        httpStatus: 0,
+        message: '原声播放未能启动，未解锁听懂自评。请点击重试加载原声，或先换下一句。',
+      };
       if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
       toast('音频播放未能启动，请再点击一次播放');
     });
@@ -1572,9 +1626,15 @@
     const snapSessionId = st.v02Prefs.guidedSession ? st.v02Prefs.guidedSession.sessionId : '';
     renderGuidedStage();
     try {
-      const resolved = await resolveExampleAudioBlob(ex);
-      if (!resolved || !resolved.blob) {
-        toast('音频尚未加载成功，暂无法建立盲听复习卡');
+      const resolved = await resolveExampleAudioBlob(ex, { requireReal: true });
+      if (!resolved || !resolved.ok || !resolved.blob || !StudyCore.canAudioKindCreateRecallCard(resolved.audioKind)) {
+        const statusSuffix = resolved && resolved.httpStatus ? `（HTTP ${resolved.httpStatus}）` : '';
+        st.guidedAudioError = {
+          materialId: ex.materialId,
+          httpStatus: (resolved && resolved.httpStatus) || 0,
+          message: `未获取到真人原声${statusSuffix}，暂无法建立盲听复习卡（不允许用合成示范音替代原声建卡）。请重试或换下一句。`,
+        };
+        toast('未获取到真人原声，暂无法建立盲听复习卡');
         return;
       }
       const clipId = StudyCore.createStableId('clip');
@@ -1582,7 +1642,7 @@
         fileName: `${ex.title || 'guided'}.wav`,
         durationSec: 0,
         mimeType: resolved.blob.type || 'audio/mpeg',
-        audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
+        audioType: 'real_human',
       });
       if (saveRes.meta) st.clipMetaMap.set(clipId, saveRes.meta);
       if (saveRes.status === 'failed') {
@@ -1595,7 +1655,7 @@
         clipId,
         title: ex.title || '引导精听素材',
         sourceType: 'curated_demo',
-        audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
+        audioType: 'real_human',
         sourceCredit: ex.sourceCredit || '',
         license: ex.license || '',
         startSec: 0,
@@ -1628,11 +1688,12 @@
         sentenceKanaStatus: ex.kanaStatus || 'verified',
         sentenceZh: ex.zh || '',
         sourceTitle: ex.title || '',
-        audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
+        audioType: 'real_human',
+        audioKind: resolved.audioKind,
       }, new Date());
 
       if (!createRes.ok) {
-        toast('建卡失败，请稍后重试');
+        toast(createRes.reason === 'synthetic_audio_not_allowed' ? '合成示范音不能作为原声建立盲听复习卡' : '建卡失败，请稍后重试');
         return;
       }
 
@@ -1799,6 +1860,7 @@
           stopLocalPlayer();
           st.guidedPlaying = false;
           st.guidedPeekOpen = false;
+          st.guidedAudioError = null;
           st.v02Prefs.onboarded = true;
           st.v02Prefs.guidedSession = createFreshGuidedSession(s.id, 0);
           saveV02Prefs();
@@ -1961,6 +2023,36 @@
 
     if (!ex) return;
 
+    function renderGuidedAudioErrorBox() {
+      if (!st.guidedAudioError || st.guidedAudioError.materialId !== ex.materialId) return null;
+      const errBox = document.createElement('div');
+      errBox.className = 'guided-audio-error';
+      errBox.setAttribute('role', 'alert');
+      const errText = document.createElement('p');
+      errText.className = 'guided-audio-error-text';
+      errText.textContent = st.guidedAudioError.message;
+      const errActions = document.createElement('div');
+      errActions.className = 'guided-audio-error-actions';
+      const retryBtn = document.createElement('button');
+      retryBtn.id = 'btn-guided-audio-retry';
+      retryBtn.type = 'button';
+      retryBtn.className = 'home-outline-btn';
+      retryBtn.textContent = '重试加载原声';
+      retryBtn.addEventListener('click', () => playGuidedAudio(ex, 1.0));
+      const nextBtn = document.createElement('button');
+      nextBtn.id = 'btn-guided-audio-next';
+      nextBtn.type = 'button';
+      nextBtn.className = 'home-link-btn';
+      nextBtn.textContent = gs.index < total - 1 ? '换下一句' : '查看本组小结';
+      nextBtn.addEventListener('click', () => {
+        gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], { type: 'skip' });
+        moveGuidedToIndex(gs.index + 1);
+      });
+      errActions.append(retryBtn, nextBtn);
+      errBox.append(errText, errActions);
+      return errBox;
+    }
+
     const topRow = document.createElement('div');
     topRow.className = 'guided-step-row';
     const kicker = document.createElement('span');
@@ -2008,6 +2100,9 @@
         listenStage.appendChild(wave);
       }
 
+      const listenErr = renderGuidedAudioErrorBox();
+      if (listenErr) listenStage.appendChild(listenErr);
+
       if (setObj.groupTheme) {
         const grpNote = document.createElement('p');
         grpNote.className = 'guided-group-banner';
@@ -2053,12 +2148,9 @@
           gs.relistenRating = null;
           gs.step = 'check';
           gs.inProgress = true;
-          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
-            firstRating: opt.key,
-            relistenRating: null,
-            breakthrough: false,
-            assisted: false,
-            skipped: false,
+          gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], {
+            type: 'first_rate',
+            rating: opt.key,
           });
           st.v02Prefs.onboarded = true;
           recordDailyPracticed(ex.materialId);
@@ -2078,16 +2170,7 @@
       skipBtn.textContent = gs.index < total - 1 ? '先跳过这句' : '查看本组小结';
       skipBtn.addEventListener('click', () => {
         // 直接跳过不产生任何听懂/辅助/已练记录
-        const prevRec = gs.results[ex.materialId];
-        if (!prevRec || !prevRec.firstRating) {
-          gs.results[ex.materialId] = Object.assign({}, prevRec, {
-            firstRating: null,
-            relistenRating: null,
-            breakthrough: false,
-            assisted: false,
-            skipped: true,
-          });
-        }
+        gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], { type: 'skip' });
         moveGuidedToIndex(gs.index + 1);
       });
       const finishBtn = document.createElement('button');
@@ -2145,6 +2228,8 @@
       audioRow.append(replayBtn, slowBtn);
 
       el.guidedCard.append(topRow, lead, readWrap, audioRow);
+      const checkErr = renderGuidedAudioErrorBox();
+      if (checkErr) el.guidedCard.appendChild(checkErr);
 
       // 默认只解释 1 个目标学习点
       if (focusChunk) {
@@ -2249,12 +2334,9 @@
         reviseBtn.addEventListener('click', () => {
           gs.firstRating = 'missed';
           gs.relistenRating = null;
-          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
-            firstRating: 'missed',
-            relistenRating: null,
-            breakthrough: false,
-            assisted: false,
-            skipped: false,
+          gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], {
+            type: 'revise_first',
+            rating: 'missed',
           });
           persistGuidedSession();
           renderGuidedStage();
@@ -2285,12 +2367,9 @@
           gs.firstRating = 'understood';
           gs.relistenRating = null;
           gs.step = 'decide';
-          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
-            firstRating: 'understood',
-            relistenRating: null,
-            breakthrough: false,
-            assisted: false,
-            skipped: false,
+          gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], {
+            type: 'revise_first',
+            rating: 'understood',
           });
           persistGuidedSession();
           renderGuidedStage();
@@ -2318,7 +2397,7 @@
       dropBtn.className = 'home-link-btn';
       dropBtn.textContent = gs.index < total - 1 ? '先放下，换下一句' : '先放下，看本组小结';
       dropBtn.addEventListener('click', () => {
-        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { relistenRating: 'still_fuzzy' });
+        gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], { type: 'drop' });
         moveGuidedToIndex(gs.index + 1);
       });
       secRow.appendChild(dropBtn);
@@ -2365,6 +2444,9 @@
         wave.innerHTML = '<span class="guided-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>正在播放原声</span>';
         listenStage.appendChild(wave);
       }
+
+      const relistenErr = renderGuidedAudioErrorBox();
+      if (relistenErr) listenStage.appendChild(relistenErr);
 
       const peekRow = document.createElement('div');
       peekRow.className = 'guided-peek-row';
@@ -2443,14 +2525,12 @@
         st.guidedPeekOpen = false;
         gs.relistenRating = 'got_it';
         gs.step = 'decide';
-        const isBreakthrough = gs.firstRating !== 'understood';
-        if (isBreakthrough) recordDailyBreakthrough(ex.materialId);
-        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+        const nextRec = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], {
+          type: 'relisten_got_it',
           firstRating: gs.firstRating,
-          relistenRating: 'got_it',
-          breakthrough: isBreakthrough,
-          assisted: false,
         });
+        gs.results[ex.materialId] = nextRec;
+        if (nextRec.breakthrough) recordDailyBreakthrough(ex.materialId);
         persistGuidedSession();
         renderGuidedStage();
       });
@@ -2473,11 +2553,9 @@
           gs.relistenRating = 'with_hint';
           gs.step = 'decide';
           recordDailyAssisted(ex.materialId);
-          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+          gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], {
+            type: 'relisten_with_hint',
             firstRating: gs.firstRating,
-            relistenRating: 'with_hint',
-            breakthrough: false,
-            assisted: true,
           });
           persistGuidedSession();
           renderGuidedStage();
@@ -2499,11 +2577,9 @@
         st.guidedPeekOpen = false;
         gs.relistenRating = 'still_fuzzy';
         gs.step = 'decide';
-        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+        gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], {
+          type: 'relisten_fuzzy',
           firstRating: gs.firstRating,
-          relistenRating: 'still_fuzzy',
-          breakthrough: false,
-          assisted: false,
         });
         persistGuidedSession();
         renderGuidedStage();
@@ -2529,15 +2605,7 @@
       dropBtn.className = 'home-link-btn';
       dropBtn.textContent = gs.index < total - 1 ? '先放下，换下一句' : '查看本组小结';
       dropBtn.addEventListener('click', () => {
-        const curRec = gs.results[ex.materialId];
-        if (!curRec || (!curRec.breakthrough && !curRec.assisted)) {
-          gs.results[ex.materialId] = Object.assign({}, curRec, {
-            relistenRating: 'still_fuzzy',
-            breakthrough: false,
-            assisted: false,
-            skipped: false,
-          });
-        }
+        gs.results[ex.materialId] = StudyCore.applyGuidedOutcomeTransition(gs.results[ex.materialId], { type: 'drop' });
         moveGuidedToIndex(gs.index + 1);
       });
       secRow.append(backCheck, dropBtn);
@@ -2546,24 +2614,22 @@
       return;
     }
 
-    // ===== 步骤 4：诚实反馈 + 可选加入盲听复习 + 明确下一步 =====
+    // ===== 步骤 4：诚实反馈 + 可选加入盲听复习 + 明确下一步（与 StudyCore 统一判定） =====
+    const curRec = gs.results[ex.materialId] || {
+      firstRating: gs.firstRating,
+      relistenRating: gs.relistenRating,
+    };
+    const activeCardForDecide = gs.cardAddedId
+      ? (st.studyState.cards || []).find((c) => !c.archived && c.cardId === gs.cardAddedId)
+      : null;
+    const outcome = StudyCore.resolveGuidedSentenceOutcome(curRec, !!activeCardForDecide);
+
     const headline = document.createElement('p');
     headline.className = 'guided-lead-copy';
+    headline.textContent = outcome.feedbackHeadline || '暂时还有点模糊也没关系';
     const subline = document.createElement('p');
     subline.className = 'guided-sub-copy';
-    if (gs.relistenRating === 'got_it' && gs.firstRating !== 'understood') {
-      headline.textContent = '这句已经听出来了';
-      subline.textContent = '刚才还没完全听清，撤掉提示后独立再听已经抓住了。这部分只计入撤提示听懂，不改动盲听复习间隔。';
-    } else if (gs.relistenRating === 'with_hint') {
-      headline.textContent = '借助提示已经看懂了';
-      subline.textContent = '这句是对照原文理解的，已单独记为「借助提示理解」，不计入撤提示听懂；可以收进盲听复习，或点下方重新遮住再听一次。';
-    } else if (gs.firstRating === 'understood') {
-      headline.textContent = '意思已经对上了';
-      subline.textContent = '这句你本来就能听懂，可以直接去下一句，或者去跟读打磨语调。';
-    } else {
-      headline.textContent = '暂时还有点模糊也没关系';
-      subline.textContent = '可以把卡住的这个词块收进盲听复习隔天再听，也可以直接先放下换下一句。';
-    }
+    subline.textContent = outcome.feedbackSubline || '可以把卡住的这个词块收进盲听复习隔天再听，也可以直接先放下换下一句。';
 
     const recap = document.createElement('div');
     recap.className = 'guided-replay-row';
@@ -2585,15 +2651,15 @@
     recap.append(recapCopy, recapPlay);
 
     el.guidedCard.append(topRow, headline, subline, recap);
+    const decideErr = renderGuidedAudioErrorBox();
+    if (decideErr) el.guidedCard.appendChild(decideErr);
 
     // 可选加入盲听复习（建卡与不建卡两条路都畅通）
     if (focusChunk) {
       const enrollBox = document.createElement('div');
       enrollBox.className = 'guided-enroll-box';
 
-      const activeCard = gs.cardAddedId
-        ? (st.studyState.cards || []).find((c) => !c.archived && c.cardId === gs.cardAddedId)
-        : null;
+      const activeCard = activeCardForDecide;
       const existingDups = StudyCore.findDuplicateCards(st.studyState, focusChunk.text, 'audio_recall');
 
       if (activeCard) {
@@ -2678,7 +2744,7 @@
 
     const secRow = document.createElement('div');
     secRow.className = 'guided-actions-secondary';
-    if (gs.relistenRating === 'with_hint' || gs.relistenRating === 'still_fuzzy') {
+    if (outcome.canRetryBlind) {
       const retryBlindBtn = document.createElement('button');
       retryBlindBtn.type = 'button';
       retryBlindBtn.className = 'home-link-btn';
@@ -2863,8 +2929,13 @@
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'home-assist-btn';
-      addBtn.textContent = '+ 加入盲听复习';
-      addBtn.addEventListener('click', () => enrollFromCuratedExample(ex, ck));
+      if (ex.audioType === 'synthetic_temp') {
+        addBtn.disabled = true;
+        addBtn.textContent = '合成示范暂不建卡';
+      } else {
+        addBtn.textContent = '+ 加入盲听复习';
+        addBtn.addEventListener('click', () => enrollFromCuratedExample(ex, ck));
+      }
 
       actions.append(speakBtn, addBtn);
       card.append(copy, actions);
@@ -2911,8 +2982,8 @@
     }
     const rate = customRate != null ? customRate : st.studyRate;
     const resolved = await resolveExampleAudioBlob(ex);
-    if (!resolved || !resolved.blob) {
-      toast('音频加载失败，请检查网络连接或稍后重试');
+    if (!resolved || !resolved.ok || !resolved.blob) {
+      toast('真人原声加载失败，请重试或换一句');
       return;
     }
     stopLocalPlayer();
@@ -2947,9 +3018,10 @@
 
   async function bookmarkFromCuratedExample(ex) {
     if (!ex) return;
-    const resolved = await resolveExampleAudioBlob(ex);
-    if (!resolved || !resolved.blob) {
-      toast('音频尚未加载成功，暂无法保存本机收藏');
+    const requireReal = ex.audioType !== 'synthetic_temp';
+    const resolved = await resolveExampleAudioBlob(ex, { requireReal });
+    if (!resolved || !resolved.ok || !resolved.blob) {
+      toast('真人原声加载失败，暂无法保存本机收藏，请重试');
       return;
     }
     await bookmarkStageClip({
@@ -2957,6 +3029,7 @@
       hint: ex.tip || '',
       sourceTitle: ex.title,
       audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
+      audioKind: resolved.audioKind,
       sourceCredit: ex.sourceCredit || '',
       license: ex.license || '',
       startSec: 0,
@@ -2969,16 +3042,21 @@
 
   async function enrollFromCuratedExample(ex, chunk) {
     if (!ex) return;
-    const resolved = await resolveExampleAudioBlob(ex);
-    if (!resolved || !resolved.blob) {
-      toast('音频尚未加载成功，暂无法建立盲听复习卡');
+    if (ex.audioType === 'synthetic_temp') {
+      toast('这句目前是合成语调示范，不支持建立原声盲听复习卡');
+      return;
+    }
+    const resolved = await resolveExampleAudioBlob(ex, { requireReal: true });
+    if (!resolved || !resolved.ok || !resolved.blob || !StudyCore.canAudioKindCreateRecallCard(resolved.audioKind)) {
+      toast('真人原声加载失败，暂无法建立盲听复习卡（请重试或换一句）');
       return;
     }
     openCreateCardFromStage({
       note: `${ex.jp}\n${ex.zh}`,
       hint: ex.tip || '',
       sourceTitle: ex.title,
-      audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
+      audioType: 'real_human',
+      audioKind: resolved.audioKind,
       sourceCredit: ex.sourceCredit || '',
       license: ex.license || '',
       startSec: 0,
@@ -3182,6 +3260,14 @@
   // ==================== 选点加入复习抽屉（预览、查重、默认建 1 张、可撤销） ====================
   function openCreateCardFromStage(payload) {
     if (!payload) return;
+    if (
+      payload.audioType === 'synthetic_temp'
+      || payload.audioKind === 'synthetic_demo'
+      || payload.audioKind === 'unavailable'
+    ) {
+      toast('合成示范音不能以原声身份建立盲听复习卡');
+      return;
+    }
     const parsed = JP.splitStageNoteToScene(payload.note, payload.hint, payload.sourceTitle);
     const ex = payload.example || null;
     st.cardDraft = {
@@ -3470,10 +3556,15 @@
         sentenceZh: draft.parsed.zh,
         sourceTitle: draft.payload.sourceTitle || '',
         audioType: draft.payload.audioType || 'user_import',
+        audioKind: draft.payload.audioKind || '',
       }, new Date());
 
       if (!createRes.ok) {
-        toast(createRes.reason === 'missing_audio' ? '缺少音频，无法建立盲听卡' : '建卡失败，请重试');
+        if (createRes.reason === 'synthetic_audio_not_allowed') {
+          toast('合成示范音不能作为原声建立盲听复习卡');
+        } else {
+          toast(createRes.reason === 'missing_audio' ? '缺少音频，无法建立盲听卡' : '建卡失败，请重试');
+        }
         return;
       }
 
@@ -3585,8 +3676,11 @@
     }
     const ex = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.sceneId === card.sceneId || e.clipId === card.clipId || e.jp === card.sentenceJp);
     if (ex) {
-      const r = await resolveExampleAudioBlob(ex);
-      if (r && r.blob) return { blob: r.blob, isTempSynth: !r.isReal };
+      const requireReal = card.audioType !== 'synthetic_temp';
+      const r = await resolveExampleAudioBlob(ex, { requireReal });
+      if (r && r.ok && r.blob && (!requireReal || r.isReal)) {
+        return { blob: r.blob, isTempSynth: !r.isReal };
+      }
     }
     return null;
   }
