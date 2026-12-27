@@ -1,92 +1,95 @@
-/* 语调叠影精听复读工坊：暖阳录音室 & 暗夜黑胶 液态玻璃剧场样式 */
+/* ひとこと（Hitokoto）：和纸 × 深靛蓝 × 朱砂红 现代日系极简阅读样式 */
 :root {
-  /* 暖阳琥珀 × 纸胶片声学液态玻璃（与冷蓝白彻底区隔） */
-  --bg-ambient: #F5EFE6;
-  --bg-glass: rgba(255, 251, 246, 0.62);
-  --bg-glass-strong: rgba(255, 252, 248, 0.84);
-  --bg-subtle: rgba(244, 236, 226, 0.56);
-  --bg-hover: rgba(255, 255, 255, 0.78);
-  --bg-active: rgba(225, 75, 42, 0.12);
+  /* 品牌原点色值（严格提取自最终 Logo icons/icon.svg） */
+  --brand-paper: #F5F2EB;
+  --brand-indigo: #1E3A50;
+  --brand-vermilion: #C84B36;
+  --brand-ink: #262829;
+  --brand-warm-gray: #7D7A72;
+  --brand-hairline: #DFDCD3;
 
-  --glass-border: rgba(255, 255, 255, 0.78);
-  --border: rgba(44, 30, 20, 0.10);
-  --border-strong: rgba(44, 30, 20, 0.18);
+  --bg-ambient: var(--brand-paper);
+  --bg-surface: #FAF8F3;
+  --bg-glass: #FAF8F3;
+  --bg-glass-strong: #FAF8F3;
+  --bg-subtle: #ECE8DF;
+  --bg-hover: rgba(30, 58, 80, 0.055);
+  --bg-active: rgba(30, 58, 80, 0.09);
 
-  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.90), inset 0 -1px 0 rgba(44, 30, 20, 0.04);
-  --glass-dock-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.94),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.58),
-    0 14px 36px rgba(68, 42, 24, 0.11),
-    0 2px 8px rgba(68, 42, 24, 0.06);
-  --glass-btn-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    0 1px 3px rgba(68, 42, 24, 0.06);
+  --glass-border: var(--brand-hairline);
+  --border: var(--brand-hairline);
+  --border-strong: #CBC6BA;
 
-  --ink: #1F1916;
-  --ink-secondary: #63564D;
-  --ink-muted: #8E7F74;
-  --accent: #E14B2A;          /* 丝绒珊瑚红橙（原声主色） */
-  --accent-soft: rgba(225, 75, 42, 0.13);
-  --teal: #0F8B6D;            /* 温润松石翡翠（跟读叠影色） */
-  --teal-soft: rgba(15, 139, 109, 0.13);
-  --amber: #D97706;
-  --danger: #DC2626;
-  --danger-bg: rgba(254, 226, 226, 0.82);
+  --glass-specular: none;
+  --glass-dock-shadow: none;
+  --glass-btn-shadow: none;
 
-  --slider-track: rgba(44, 30, 20, 0.12);
-  --thumb-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(252, 244, 236, 0.86) 100%);
-  --thumb-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 1),
-    0 2px 8px rgba(44, 30, 20, 0.22),
-    0 0 0 0.75px rgba(44, 30, 20, 0.10);
+  --ink: var(--brand-ink);
+  --ink-secondary: #5E5B54;
+  --ink-muted: var(--brand-warm-gray);
+  --accent: var(--brand-indigo);
+  --accent-solid: var(--brand-indigo);
+  --on-accent: #FAF8F3;
+  --accent-soft: rgba(30, 58, 80, 0.09);
+  --accent-shadow: rgba(30, 58, 80, 0.14);
+  --vermilion: var(--brand-vermilion);
+  --vermilion-soft: rgba(200, 75, 54, 0.11);
+  --teal: #2E6F5E;
+  --teal-soft: rgba(46, 111, 94, 0.10);
+  --amber: #B26A1F;
+  --danger: #C84B36;
+  --danger-bg: rgba(200, 75, 54, 0.10);
 
+  --slider-track: rgba(30, 58, 80, 0.14);
+  --thumb-bg: #FAF8F3;
+  --thumb-shadow: 0 1px 3px rgba(30, 58, 80, 0.22);
+
+  --serif-ja: "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", "Source Han Serif JP", "Songti SC", "STSong", Georgia, serif;
+  --serif-brand: "Hiragino Mincho ProN", "Songti SC", "Noto Serif SC", "Yu Mincho", Georgia, serif;
   --mono-font: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'SF Mono', monospace;
-  --ui-font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  --ui-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Hiragino Sans', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --spring: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-theme="dark"] {
-  /* 中性深灰暗色（克制高对比，适配夜间阅读与精听） */
+  /* 墨夜纸感深灰（延续品牌克制气质与高对比阅读） */
   --bg-ambient: #161719;
-  --bg-glass: rgba(28, 30, 34, 0.86);
-  --bg-glass-strong: rgba(34, 36, 41, 0.94);
-  --bg-subtle: #1F2124;
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --bg-active: rgba(224, 107, 82, 0.18);
+  --bg-surface: #1D1F22;
+  --bg-glass: #1D1F22;
+  --bg-glass-strong: #222428;
+  --bg-subtle: #202226;
+  --bg-hover: rgba(235, 231, 222, 0.06);
+  --bg-active: rgba(138, 179, 209, 0.13);
 
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --border: rgba(255, 255, 255, 0.10);
-  --border-strong: rgba(255, 255, 255, 0.18);
+  --glass-border: rgba(235, 231, 222, 0.10);
+  --border: rgba(235, 231, 222, 0.10);
+  --border-strong: rgba(235, 231, 222, 0.19);
 
-  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
-  --glass-dock-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.10),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.05),
-    0 14px 32px rgba(0, 0, 0, 0.45),
-    0 2px 8px rgba(0, 0, 0, 0.30);
-  --glass-btn-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 1px 3px rgba(0, 0, 0, 0.24);
+  --glass-specular: none;
+  --glass-dock-shadow: none;
+  --glass-btn-shadow: none;
 
-  --ink: #ECEEF0;
-  --ink-secondary: #A6ACB5;
-  --ink-muted: #7C828C;
-  --accent: #E06B52;
-  --accent-soft: rgba(224, 107, 82, 0.16);
-  --teal: #34D399;
-  --teal-soft: rgba(52, 211, 153, 0.15);
-  --amber: #F5B841;
-  --danger: #F87171;
-  --danger-bg: rgba(248, 113, 113, 0.16);
+  --ink: #EAE7E0;
+  --ink-secondary: #A9A59B;
+  --ink-muted: #827E75;
+  --accent: #8AB3D1;
+  --accent-solid: #264D6B;
+  --on-accent: #F5F2EB;
+  --accent-soft: rgba(138, 179, 209, 0.13);
+  --accent-shadow: rgba(0, 0, 0, 0.28);
+  --vermilion: #DF6A56;
+  --vermilion-soft: rgba(223, 106, 86, 0.15);
+  --teal: #6BBF9F;
+  --teal-soft: rgba(107, 191, 159, 0.14);
+  --amber: #D9A154;
+  --danger: #DF6A56;
+  --danger-bg: rgba(223, 106, 86, 0.15);
 
-  --slider-track: rgba(255, 255, 255, 0.14);
-  --thumb-bg: linear-gradient(180deg, rgba(242, 244, 247, 0.96) 0%, rgba(210, 214, 220, 0.88) 100%);
-  --thumb-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.9),
-    0 2px 8px rgba(0, 0, 0, 0.45),
-    0 0 0 0.75px rgba(255, 255, 255, 0.20);
+  --slider-track: rgba(235, 231, 222, 0.16);
+  --thumb-bg: #EAE7E0;
+  --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
 }
 
 *, *::before, *::after {
@@ -3037,197 +3040,227 @@ textarea:focus-visible {
 }
 
 
-/* ==================== 自选 5 套日式低饱和配色体系（浅色 / 深色中性炭灰 + 柔和强调色） ==================== */
+/* ==================== 自选 5 套日式纸墨配色体系（默认：和纸靛，源自 Logo 精确三色） ==================== */
 :root,
 :root[data-palette="indigo"] {
-  --bg-ambient: #F5F7FA;
-  --bg-subtle: #EDF1F6;
-  --bg-glass: rgba(255, 255, 255, 0.78);
-  --bg-glass-strong: rgba(255, 255, 255, 0.94);
-  --bg-hover: rgba(36, 91, 138, 0.06);
-  --border: rgba(24, 39, 58, 0.10);
-  --border-strong: rgba(24, 39, 58, 0.19);
-  --ink: #17202A;
-  --ink-secondary: #4E5B6B;
-  --ink-muted: #768496;
-  --accent: #245B8A;
-  --accent-solid: #245B8A;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(36, 91, 138, 0.11);
-  --accent-shadow: rgba(36, 91, 138, 0.22);
-  --bg-active: rgba(36, 91, 138, 0.11);
+  --bg-ambient: #F5F2EB;
+  --bg-surface: #FAF8F3;
+  --bg-subtle: #ECE8DF;
+  --bg-glass: #FAF8F3;
+  --bg-glass-strong: #FAF8F3;
+  --bg-hover: rgba(30, 58, 80, 0.055);
+  --border: #DFDCD3;
+  --border-strong: #CBC6BA;
+  --ink: #262829;
+  --ink-secondary: #5E5B54;
+  --ink-muted: #7D7A72;
+  --accent: #1E3A50;
+  --accent-solid: #1E3A50;
+  --on-accent: #FAF8F3;
+  --accent-soft: rgba(30, 58, 80, 0.09);
+  --accent-shadow: rgba(30, 58, 80, 0.14);
+  --vermilion: #C84B36;
+  --vermilion-soft: rgba(200, 75, 54, 0.11);
+  --bg-active: rgba(30, 58, 80, 0.09);
 }
 
 :root[data-palette="matcha"] {
-  --bg-ambient: #F5F7F5;
-  --bg-subtle: #ECF1ED;
-  --bg-glass: rgba(255, 255, 255, 0.78);
-  --bg-glass-strong: rgba(255, 255, 255, 0.94);
-  --bg-hover: rgba(43, 106, 74, 0.06);
-  --border: rgba(24, 48, 34, 0.10);
-  --border-strong: rgba(24, 48, 34, 0.19);
-  --ink: #18231C;
-  --ink-secondary: #4C5F53;
-  --ink-muted: #728579;
-  --accent: #2B6A4A;
-  --accent-solid: #2B6A4A;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(43, 106, 74, 0.11);
-  --accent-shadow: rgba(43, 106, 74, 0.22);
-  --bg-active: rgba(43, 106, 74, 0.11);
+  --bg-ambient: #F4F6F3;
+  --bg-surface: #FAFBF9;
+  --bg-subtle: #E9EEE8;
+  --bg-glass: #FAFBF9;
+  --bg-glass-strong: #FAFBF9;
+  --bg-hover: rgba(42, 92, 71, 0.06);
+  --border: #DCE2DB;
+  --border-strong: #C3CCC1;
+  --ink: #222924;
+  --ink-secondary: #556159;
+  --ink-muted: #76827A;
+  --accent: #2A5C47;
+  --accent-solid: #2A5C47;
+  --on-accent: #FAFBF9;
+  --accent-soft: rgba(42, 92, 71, 0.10);
+  --accent-shadow: rgba(42, 92, 71, 0.14);
+  --vermilion: #C84B36;
+  --vermilion-soft: rgba(200, 75, 54, 0.11);
+  --bg-active: rgba(42, 92, 71, 0.10);
 }
 
 :root[data-palette="ink"] {
-  --bg-ambient: #F6F6F5;
-  --bg-subtle: #ECECEB;
-  --bg-glass: rgba(255, 255, 255, 0.80);
-  --bg-glass-strong: rgba(255, 255, 255, 0.95);
-  --bg-hover: rgba(36, 39, 43, 0.06);
-  --border: rgba(28, 30, 34, 0.10);
-  --border-strong: rgba(28, 30, 34, 0.20);
-  --ink: #191B1E;
-  --ink-secondary: #545860;
-  --ink-muted: #7B808A;
-  --accent: #24272B;
-  --accent-solid: #24272B;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(36, 39, 43, 0.09);
-  --accent-shadow: rgba(36, 39, 43, 0.20);
-  --bg-active: rgba(36, 39, 43, 0.09);
+  --bg-ambient: #F6F5F2;
+  --bg-surface: #FBFBF9;
+  --bg-subtle: #ECEBE7;
+  --bg-glass: #FBFBF9;
+  --bg-glass-strong: #FBFBF9;
+  --bg-hover: rgba(38, 40, 41, 0.055);
+  --border: #E0DFDA;
+  --border-strong: #C9C7C0;
+  --ink: #232526;
+  --ink-secondary: #5B5D5F;
+  --ink-muted: #7C7E80;
+  --accent: #262829;
+  --accent-solid: #262829;
+  --on-accent: #FBFBF9;
+  --accent-soft: rgba(38, 40, 41, 0.08);
+  --accent-shadow: rgba(38, 40, 41, 0.14);
+  --vermilion: #C84B36;
+  --vermilion-soft: rgba(200, 75, 54, 0.11);
+  --bg-active: rgba(38, 40, 41, 0.08);
 }
 
 :root[data-palette="wisteria"] {
-  --bg-ambient: #F7F6FA;
-  --bg-subtle: #EFEDF5;
-  --bg-glass: rgba(255, 255, 255, 0.78);
-  --bg-glass-strong: rgba(255, 255, 255, 0.94);
-  --bg-hover: rgba(88, 72, 140, 0.06);
-  --border: rgba(42, 34, 68, 0.10);
-  --border-strong: rgba(42, 34, 68, 0.19);
-  --ink: #1E1A2B;
-  --ink-secondary: #58516B;
-  --ink-muted: #807894;
-  --accent: #58488C;
-  --accent-solid: #58488C;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(88, 72, 140, 0.11);
-  --accent-shadow: rgba(88, 72, 140, 0.22);
-  --bg-active: rgba(88, 72, 140, 0.11);
+  --bg-ambient: #F6F5F9;
+  --bg-surface: #FBFAFD;
+  --bg-subtle: #EDEBF3;
+  --bg-glass: #FBFAFD;
+  --bg-glass-strong: #FBFAFD;
+  --bg-hover: rgba(78, 66, 122, 0.06);
+  --border: #E0DCE8;
+  --border-strong: #C8C2D4;
+  --ink: #25232E;
+  --ink-secondary: #5D586B;
+  --ink-muted: #807B8E;
+  --accent: #4E427A;
+  --accent-solid: #4E427A;
+  --on-accent: #FBFAFD;
+  --accent-soft: rgba(78, 66, 122, 0.10);
+  --accent-shadow: rgba(78, 66, 122, 0.14);
+  --vermilion: #C84B36;
+  --vermilion-soft: rgba(200, 75, 54, 0.11);
+  --bg-active: rgba(78, 66, 122, 0.10);
 }
 
 :root[data-palette="vermilion"] {
-  --bg-ambient: #F7F4EE;
-  --bg-subtle: #EFEAE0;
-  --bg-glass: rgba(255, 252, 247, 0.76);
-  --bg-glass-strong: rgba(255, 252, 248, 0.92);
-  --bg-hover: rgba(200, 75, 49, 0.06);
-  --border: rgba(44, 30, 20, 0.10);
-  --border-strong: rgba(44, 30, 20, 0.18);
-  --ink: #1C1917;
-  --ink-secondary: #5C554F;
-  --ink-muted: #877F78;
-  --accent: #C84B31;
-  --accent-solid: #C84B31;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(200, 75, 49, 0.10);
-  --accent-shadow: rgba(200, 75, 49, 0.22);
-  --bg-active: rgba(200, 75, 49, 0.10);
+  --bg-ambient: #F7F3EC;
+  --bg-surface: #FCF9F4;
+  --bg-subtle: #EFE9DF;
+  --bg-glass: #FCF9F4;
+  --bg-glass-strong: #FCF9F4;
+  --bg-hover: rgba(188, 72, 52, 0.06);
+  --border: #E3DDD2;
+  --border-strong: #CDC5B8;
+  --ink: #272422;
+  --ink-secondary: #615B55;
+  --ink-muted: #827B73;
+  --accent: #B84734;
+  --accent-solid: #B84734;
+  --on-accent: #FCF9F4;
+  --accent-soft: rgba(184, 71, 52, 0.09);
+  --accent-shadow: rgba(184, 71, 52, 0.14);
+  --vermilion: #C84B36;
+  --vermilion-soft: rgba(200, 75, 54, 0.11);
+  --bg-active: rgba(184, 71, 52, 0.09);
 }
 
 [data-theme="dark"],
 [data-theme="dark"][data-palette="indigo"] {
-  --bg-ambient: #141619;
-  --bg-subtle: #1C1F24;
-  --bg-glass: rgba(26, 29, 34, 0.90);
-  --bg-glass-strong: rgba(31, 35, 41, 0.96);
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.17);
-  --ink: #ECEFF3;
-  --ink-secondary: #A4ADB8;
-  --ink-muted: #79828E;
-  --accent: #78AEDD;
-  --accent-solid: #2D6699;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(120, 174, 221, 0.14);
-  --accent-shadow: rgba(0, 0, 0, 0.34);
-  --bg-active: rgba(120, 174, 221, 0.14);
+  --bg-ambient: #161719;
+  --bg-surface: #1D1F22;
+  --bg-subtle: #202226;
+  --bg-glass: #1D1F22;
+  --bg-glass-strong: #222428;
+  --bg-hover: rgba(235, 231, 222, 0.06);
+  --border: rgba(235, 231, 222, 0.10);
+  --border-strong: rgba(235, 231, 222, 0.19);
+  --ink: #EAE7E0;
+  --ink-secondary: #A9A59B;
+  --ink-muted: #827E75;
+  --accent: #8AB3D1;
+  --accent-solid: #264D6B;
+  --on-accent: #F5F2EB;
+  --accent-soft: rgba(138, 179, 209, 0.13);
+  --accent-shadow: rgba(0, 0, 0, 0.28);
+  --vermilion: #DF6A56;
+  --vermilion-soft: rgba(223, 106, 86, 0.15);
+  --bg-active: rgba(138, 179, 209, 0.13);
 }
 
 [data-theme="dark"][data-palette="matcha"] {
-  --bg-ambient: #141618;
-  --bg-subtle: #1C1F22;
-  --bg-glass: rgba(26, 29, 32, 0.90);
-  --bg-glass-strong: rgba(31, 35, 39, 0.96);
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.17);
-  --ink: #ECF0EE;
-  --ink-secondary: #A3AEAA;
-  --ink-muted: #788480;
-  --accent: #78B596;
-  --accent-solid: #2B7557;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(120, 181, 150, 0.14);
-  --accent-shadow: rgba(0, 0, 0, 0.34);
-  --bg-active: rgba(120, 181, 150, 0.14);
+  --bg-ambient: #151716;
+  --bg-surface: #1C1F1D;
+  --bg-subtle: #202321;
+  --bg-glass: #1C1F1D;
+  --bg-glass-strong: #212422;
+  --bg-hover: rgba(235, 238, 234, 0.06);
+  --border: rgba(235, 238, 234, 0.10);
+  --border-strong: rgba(235, 238, 234, 0.18);
+  --ink: #E9ECE8;
+  --ink-secondary: #A5ADA7;
+  --ink-muted: #7E8780;
+  --accent: #7FB79A;
+  --accent-solid: #2A624B;
+  --on-accent: #F4F6F3;
+  --accent-soft: rgba(127, 183, 154, 0.14);
+  --accent-shadow: rgba(0, 0, 0, 0.28);
+  --vermilion: #DF6A56;
+  --vermilion-soft: rgba(223, 106, 86, 0.15);
+  --bg-active: rgba(127, 183, 154, 0.14);
 }
 
 [data-theme="dark"][data-palette="ink"] {
-  --bg-ambient: #141517;
-  --bg-subtle: #1D1E21;
-  --bg-glass: rgba(27, 29, 32, 0.90);
-  --bg-glass-strong: rgba(33, 35, 39, 0.96);
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.18);
-  --ink: #ECEEF0;
-  --ink-secondary: #A6ACB5;
-  --ink-muted: #7C828C;
-  --accent: #E2E5EA;
-  --accent-solid: #E2E5EA;
-  --on-accent: #141517;
-  --accent-soft: rgba(226, 229, 234, 0.12);
-  --accent-shadow: rgba(0, 0, 0, 0.34);
-  --bg-active: rgba(226, 229, 234, 0.12);
+  --bg-ambient: #151617;
+  --bg-surface: #1C1D1F;
+  --bg-subtle: #212225;
+  --bg-glass: #1C1D1F;
+  --bg-glass-strong: #222427;
+  --bg-hover: rgba(238, 238, 236, 0.06);
+  --border: rgba(238, 238, 236, 0.10);
+  --border-strong: rgba(238, 238, 236, 0.19);
+  --ink: #EBEAE6;
+  --ink-secondary: #A9A9A6;
+  --ink-muted: #828280;
+  --accent: #E2E0DA;
+  --accent-solid: #E2E0DA;
+  --on-accent: #151617;
+  --accent-soft: rgba(226, 224, 218, 0.12);
+  --accent-shadow: rgba(0, 0, 0, 0.28);
+  --vermilion: #DF6A56;
+  --vermilion-soft: rgba(223, 106, 86, 0.15);
+  --bg-active: rgba(226, 224, 218, 0.12);
 }
 
 [data-theme="dark"][data-palette="wisteria"] {
-  --bg-ambient: #151519;
-  --bg-subtle: #1E1E24;
-  --bg-glass: rgba(28, 28, 35, 0.90);
-  --bg-glass-strong: rgba(34, 34, 42, 0.96);
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.17);
-  --ink: #EFEEF3;
-  --ink-secondary: #A9A6B5;
-  --ink-muted: #7F7C8C;
-  --accent: #B0A1E3;
-  --accent-solid: #65549E;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(176, 161, 227, 0.15);
-  --accent-shadow: rgba(0, 0, 0, 0.34);
-  --bg-active: rgba(176, 161, 227, 0.15);
+  --bg-ambient: #161519;
+  --bg-surface: #1E1D23;
+  --bg-subtle: #222128;
+  --bg-glass: #1E1D23;
+  --bg-glass-strong: #23222A;
+  --bg-hover: rgba(238, 236, 244, 0.06);
+  --border: rgba(238, 236, 244, 0.10);
+  --border-strong: rgba(238, 236, 244, 0.18);
+  --ink: #EDEBF2;
+  --ink-secondary: #ABA7B5;
+  --ink-muted: #837F8E;
+  --accent: #B3A5E0;
+  --accent-solid: #594B8B;
+  --on-accent: #F6F5F9;
+  --accent-soft: rgba(179, 165, 224, 0.14);
+  --accent-shadow: rgba(0, 0, 0, 0.28);
+  --vermilion: #DF6A56;
+  --vermilion-soft: rgba(223, 106, 86, 0.15);
+  --bg-active: rgba(179, 165, 224, 0.14);
 }
 
 [data-theme="dark"][data-palette="vermilion"] {
-  --bg-ambient: #161618;
-  --bg-subtle: #1F1F22;
-  --bg-glass: rgba(29, 29, 32, 0.90);
-  --bg-glass-strong: rgba(35, 35, 39, 0.96);
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.17);
-  --ink: #EFEFEF;
-  --ink-secondary: #AAA8A6;
-  --ink-muted: #807E7C;
-  --accent: #E3816B;
-  --accent-solid: #B84733;
-  --on-accent: #FFFFFF;
-  --accent-soft: rgba(227, 129, 107, 0.15);
-  --accent-shadow: rgba(0, 0, 0, 0.34);
-  --bg-active: rgba(227, 129, 107, 0.15);
+  --bg-ambient: #171616;
+  --bg-surface: #1F1E1E;
+  --bg-subtle: #242222;
+  --bg-glass: #1F1E1E;
+  --bg-glass-strong: #252323;
+  --bg-hover: rgba(242, 237, 231, 0.06);
+  --border: rgba(242, 237, 231, 0.10);
+  --border-strong: rgba(242, 237, 231, 0.18);
+  --ink: #EEEAE4;
+  --ink-secondary: #ADA7A0;
+  --ink-muted: #847E78;
+  --accent: #E27D68;
+  --accent-solid: #AC4634;
+  --on-accent: #FAF6F0;
+  --accent-soft: rgba(226, 125, 104, 0.15);
+  --accent-shadow: rgba(0, 0, 0, 0.28);
+  --vermilion: #E27D68;
+  --vermilion-soft: rgba(226, 125, 104, 0.15);
+  --bg-active: rgba(226, 125, 104, 0.15);
 }
 
 html, body {
@@ -4767,11 +4800,11 @@ html, body {
   flex-shrink: 0;
 }
 
-.palette-swatch.is-indigo { background: linear-gradient(135deg, #F5F7FA 48%, #245B8A 52%); }
-.palette-swatch.is-matcha { background: linear-gradient(135deg, #F4F7F4 48%, #2B6A4A 52%); }
-.palette-swatch.is-ink { background: linear-gradient(135deg, #F6F6F5 48%, #24272B 52%); }
-.palette-swatch.is-wisteria { background: linear-gradient(135deg, #F7F6FA 48%, #58488C 52%); }
-.palette-swatch.is-vermilion { background: linear-gradient(135deg, #F7F4EE 48%, #C84B31 52%); }
+.palette-swatch.is-indigo { background: linear-gradient(135deg, #F5F2EB 48%, #1E3A50 52%); }
+.palette-swatch.is-matcha { background: linear-gradient(135deg, #F4F6F3 48%, #2A5C47 52%); }
+.palette-swatch.is-ink { background: linear-gradient(135deg, #F6F5F2 48%, #262829 52%); }
+.palette-swatch.is-wisteria { background: linear-gradient(135deg, #F6F5F9 48%, #4E427A 52%); }
+.palette-swatch.is-vermilion { background: linear-gradient(135deg, #F7F3EC 48%, #B84734 52%); }
 
 .guided-summary-stats {
   display: grid;
@@ -4877,5 +4910,970 @@ html, body {
   .guided-actions-primary .home-primary-btn,
   .guided-actions-primary .home-outline-btn {
     min-height: 44px;
+  }
+}
+
+/* ==================== Hitokoto 品牌视觉统一与纸墨编辑精修层 ==================== */
+
+/* 1. 品牌与阅读排版层级（日文明朝体 + 书卷衬线标题 + 清晰无衬线功能字） */
+.brand-mark {
+  gap: 8px;
+}
+
+.brand-name {
+  font-family: var(--serif-brand);
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.brand-sub {
+  font-family: var(--ui-font);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.home-ja-sentence {
+  font-family: var(--serif-ja);
+  font-size: clamp(24px, 5.2vw, 31px);
+  line-height: 2.02;
+  letter-spacing: 0.03em;
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.home-ja-sentence rt {
+  font-family: var(--ui-font);
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--ink-muted);
+  letter-spacing: 0.02em;
+}
+
+.home-zh-text {
+  font-size: 15.5px;
+  line-height: 1.78;
+  color: var(--ink-secondary);
+}
+
+.home-due-title,
+.review-feedback-headline,
+.guided-summary-title,
+.pack-section-head h3,
+.v02-hero-title {
+  font-family: var(--serif-brand);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.guided-focus-term,
+.guided-replay-jp,
+.study-catalog-jp,
+.review-sentence-jp,
+.scene-jp,
+.v02-example-jp,
+.pitch-word-head,
+.pitch-pair-words,
+.pitch-member-head strong,
+.pitch-flat-main strong,
+.study-chunk-word-btn,
+.study-chunk-head strong,
+.kana-glyph,
+.kq-big,
+.vf-result {
+  font-family: var(--serif-ja);
+  font-feature-settings: "palt" 1;
+}
+
+/* 2. 彻底去玻璃拟态、去厚重阴影、去卡片套卡片，回归和纸平铺与细线秩序 */
+.studio-topbar,
+.pitch-deck-box,
+.pitch-legend,
+.wave-deck-box,
+.transport-dock,
+.review-card-shell,
+.v02-hero-card,
+.v02-panel,
+.pack-section,
+.kana-info-banner,
+.kana-cell,
+.quiz-panel,
+.mobile-bottom-nav {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.studio-topbar {
+  background: var(--bg-ambient);
+  border-bottom: 1px solid var(--border);
+  height: 52px;
+}
+
+.segmented-control {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: none;
+  padding: 2px;
+}
+
+.seg-tab {
+  border-radius: 8px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.seg-tab.is-active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.pill-btn,
+.glass-select,
+.jp-text-input,
+.jp-search-mini,
+.mini-pill,
+.pack-textarea {
+  box-shadow: none;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.pill-btn.is-coral {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.pill-btn.is-coral:hover:not(:disabled),
+.pill-btn.is-coral:focus-visible:not(:disabled) {
+  background: var(--accent-solid);
+  opacity: 0.92;
+  filter: none;
+  box-shadow: none;
+}
+
+.icon-btn:hover {
+  box-shadow: none;
+  background: var(--bg-hover);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 朱砂红克制强调（<= 3% 视觉面积：角标、播放态、录音态、声调核） */
+.nav-count-badge {
+  background: var(--vermilion);
+  color: #FAF8F3;
+  min-width: 17px;
+  height: 17px;
+  font-size: 10.5px;
+}
+
+/* 3. 首页：一页一句的呼吸感阅读空间 */
+.home-view {
+  max-width: 660px;
+  padding: 24px 28px 44px;
+  gap: 18px;
+}
+
+.home-kicker-row {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.home-reading-body {
+  padding: 42px 0 36px;
+  gap: 20px;
+}
+
+.home-assist-btn {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-secondary);
+}
+
+.home-assist-btn:hover,
+.home-assist-btn[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.home-assist-drawer {
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.home-primary-btn {
+  min-height: 46px;
+  padding: 0 22px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.home-outline-btn {
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--ink);
+}
+
+.home-outline-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.home-link-btn {
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+}
+
+.home-link-btn:hover {
+  color: var(--accent);
+}
+
+.home-text-toggle {
+  border-bottom-color: var(--border);
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+}
+
+.home-text-toggle[aria-expanded="true"] {
+  border-bottom-color: transparent;
+  min-height: 32px;
+  padding-bottom: 0;
+}
+
+.home-details-panel {
+  padding-top: 12px;
+  gap: 14px;
+}
+
+.home-chunk-row {
+  gap: 4px;
+}
+
+.home-chunk-row strong {
+  font-family: var(--serif-ja);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.chunk-speak-mini {
+  min-height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.chunk-speak-mini:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--bg-hover);
+}
+
+.chunk-speak-mini:disabled {
+  color: var(--ink-muted);
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+/* 4. 引导学习与学习小结：去嵌套灰盒、突出原句与规律 */
+.study-view {
+  max-width: 680px;
+  padding: 20px 24px 40px;
+  gap: 16px;
+}
+
+.study-level-pill {
+  border-radius: 8px;
+  border-color: var(--border);
+  padding: 0 11px;
+  min-height: 34px;
+}
+
+.study-level-pill.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.guided-card {
+  gap: 22px;
+}
+
+.guided-step-item {
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
+.guided-step-item.is-active {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--accent);
+}
+
+.guided-group-banner {
+  padding: 0 0 10px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+}
+
+.guided-listen-stage {
+  padding: 20px 0 10px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  gap: 16px;
+}
+
+.guided-lead-copy {
+  font-size: 15.5px;
+  line-height: 1.72;
+  color: var(--ink);
+}
+
+.guided-wave-status {
+  color: var(--vermilion);
+  font-size: 12.5px;
+  gap: 7px;
+}
+
+.guided-play-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--vermilion);
+  flex-shrink: 0;
+}
+
+.guided-wave-bars i {
+  width: 2.5px;
+  background: var(--accent);
+}
+
+.guided-question-block {
+  padding-top: 18px;
+  gap: 12px;
+}
+
+.guided-question-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.guided-rate-btn {
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-weight: 500;
+}
+
+.guided-rate-btn.is-primary-choice {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.guided-focus-box {
+  padding: 18px 0 8px;
+  gap: 10px;
+}
+
+.guided-focus-term {
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.guided-bridge-note {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  color: var(--ink-secondary);
+}
+
+.guided-peek-box,
+.guided-audio-error,
+.guided-enroll-box {
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  padding: 14px 16px;
+}
+
+.guided-peek-box {
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.guided-audio-error {
+  border-left: 2.5px solid var(--vermilion);
+}
+
+.guided-actions-secondary {
+  gap: 4px 18px;
+  padding-top: 6px;
+}
+
+.guided-actions-secondary .home-link-btn {
+  min-height: 44px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+  font-weight: 400;
+  border-bottom: 1px solid transparent;
+}
+
+.guided-actions-secondary .home-link-btn:hover,
+.guided-actions-secondary .home-link-btn:focus-visible {
+  border-color: transparent;
+  border-bottom-color: var(--accent);
+  background: transparent;
+  color: var(--accent);
+}
+
+/* 学习小结：共同规律与原句主角优先，统计数字退居辅助 */
+.guided-summary-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.guided-summary-rule {
+  margin: 0;
+  padding: 10px 0 10px 14px;
+  border-left: 2px solid var(--accent);
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--ink-secondary);
+}
+
+.guided-replay-list {
+  border-top: 1px solid var(--border);
+}
+
+.guided-replay-row {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--border);
+  align-items: center;
+}
+
+.guided-replay-jp {
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.guided-replay-meta {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.guided-summary-aux {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.guided-summary-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.guided-stat-cell {
+  padding: 10px 8px;
+  border-bottom: none;
+  border-right: 1px solid var(--border);
+}
+
+.guided-stat-cell:first-child {
+  padding-left: 0;
+}
+
+.guided-stat-cell:nth-child(even) {
+  padding-left: 8px;
+}
+
+.guided-stat-cell:last-child {
+  border-right: none;
+}
+
+.guided-stat-label {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.guided-stat-value {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.guided-daily-strip {
+  padding: 8px 0 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* 5. 自由精听：辞典批注式词块细线列表 */
+.study-chunks-list {
+  gap: 0;
+  border-top: 1px solid var(--border);
+}
+
+.study-chunk-item {
+  padding: 14px 0;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.study-chunk-word-btn,
+.study-chunk-head strong {
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.study-post-card-bar {
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-left: 2.5px solid var(--teal);
+}
+
+.study-catalog-row {
+  border-radius: 8px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border);
+  border-top: none;
+  border-left: none;
+  border-right: none;
+}
+
+.study-catalog-row.is-active {
+  border-color: var(--border);
+  background: var(--bg-subtle);
+}
+
+.study-catalog-jp {
+  font-size: 16px;
+  font-weight: 400;
+}
+
+/* 6. 跟读与语调对比：安静纸面专业声学工作台 */
+.theater-stage {
+  max-width: 880px;
+  padding: 18px 24px 20px;
+  gap: 16px;
+}
+
+.source-pill {
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.lyric-input {
+  font-family: var(--serif-ja);
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.pitch-deck-box {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+
+.pitch-legend {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.legend-swatch.is-ref { background: var(--accent); }
+.legend-swatch.is-user { background: var(--teal); }
+.legend-swatch.is-warn { background: var(--vermilion); opacity: 0.65; }
+
+.wave-deck-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+}
+
+.transport-dock {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  padding: 12px 16px;
+}
+
+.orb-btn.is-play {
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.orb-btn.is-rec {
+  background: var(--teal);
+  color: #FAF8F3;
+  box-shadow: none;
+}
+
+.orb-btn.is-rec.is-recording {
+  background: var(--vermilion);
+  box-shadow: 0 0 0 4px var(--vermilion-soft);
+}
+
+/* 7. 盲听复习：聚焦单卡阅读面，弱化算法与统计噪音 */
+.review-view {
+  max-width: 660px;
+  padding: 20px 24px 40px;
+}
+
+.review-card-shell {
+  border-radius: 12px;
+  padding: 24px 22px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  gap: 18px;
+}
+
+.review-audio-stage {
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--bg-ambient);
+  border: 1px solid var(--border);
+}
+
+.review-prompt-box {
+  font-size: 16.5px;
+  font-weight: 500;
+  line-height: 1.65;
+}
+
+.review-sentence-jp {
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.8;
+  letter-spacing: 0.02em;
+}
+
+.review-highlight {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-bottom: 1.5px solid var(--vermilion);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+.review-answer-block {
+  border-radius: 8px;
+  background: var(--bg-ambient);
+  border: 1px solid var(--border);
+}
+
+.rating-btn {
+  border-radius: 10px;
+  background: var(--bg-ambient);
+  border: 1px solid var(--border-strong);
+}
+
+.rating-btn:hover:not(:disabled) {
+  transform: none;
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+
+.rating-btn.is-again strong { color: var(--vermilion); }
+
+/* 8. 资料库、查词声调与五十音：书籍目录与日语辞典排版 */
+.jp-workshop {
+  max-width: 780px;
+  padding: 20px 24px 36px;
+  gap: 18px;
+}
+
+.kana-info-banner {
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  padding: 11px 14px;
+}
+
+.pack-section {
+  padding: 18px 0 8px;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  gap: 14px;
+}
+
+.pack-section:first-of-type {
+  border-top: none;
+  padding-top: 6px;
+}
+
+.pack-section-head h3 {
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.v02-example-list {
+  gap: 0;
+  border-top: 1px solid var(--border);
+}
+
+.v02-example-row {
+  padding: 14px 0;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.v02-example-jp,
+.scene-jp {
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.65;
+}
+
+.pitch-pronounce-hero {
+  padding: 22px 0 22px;
+}
+
+.pitch-word-head {
+  font-size: 29px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+
+.pa-main-line { stroke: var(--accent); stroke-width: 2.8; }
+.pa-node { fill: var(--accent); stroke: var(--bg-ambient); }
+.pa-node.is-kernel { fill: var(--vermilion); }
+.pa-kernel-mark { stroke: var(--vermilion); }
+.pa-mora-text { font-family: var(--serif-ja); font-weight: 500; }
+
+.pitch-pair-member {
+  border-radius: 0;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  padding: 12px 4px;
+}
+
+.pitch-pair-member.is-active {
+  background: var(--bg-surface);
+  border-left: 2px solid var(--accent);
+  padding-left: 10px;
+}
+
+.verb-form-item,
+.lex-chip,
+.builtin-pack-chip {
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.kana-cell {
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.kana-cell.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.kana-glyph {
+  font-size: 21px;
+  font-weight: 500;
+}
+
+.kana-miss-dot {
+  background: var(--vermilion);
+}
+
+/* 9. 弹窗、抽屉与配色面板：干净纸面浮层 */
+.modal-dialog,
+.studio-sheet,
+.theme-popover {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px rgba(30, 58, 80, 0.10);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+[data-theme="dark"] .modal-dialog,
+[data-theme="dark"] .studio-sheet,
+[data-theme="dark"] .theme-popover {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+
+.modal-dialog {
+  border-radius: 14px;
+}
+
+.theme-popover {
+  border-radius: 12px;
+}
+
+.theme-palette-btn {
+  border-radius: 9px;
+  background: var(--bg-ambient);
+  border-color: var(--border);
+}
+
+/* 10. 移动端多宽（320 / 375 / 390 / 430px）精细适配与安全区保护 */
+@media (max-width: 820px) {
+  .studio-topbar {
+    padding: 0 14px;
+  }
+
+  .mobile-bottom-nav {
+    background: var(--bg-ambient);
+    border-top: 1px solid var(--border);
+    padding: 6px 4px calc(7px + var(--safe-bottom));
+  }
+
+  .bottom-nav-item {
+    color: var(--ink-muted);
+    gap: 3px;
+    font-size: 10.5px;
+    font-weight: 500;
+  }
+
+  .bottom-nav-item.is-active {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .home-view {
+    padding: 18px 22px calc(104px + var(--safe-bottom));
+  }
+
+  .home-reading-body {
+    padding: 30px 0 26px;
+  }
+
+  .study-view,
+  .review-view,
+  .jp-workshop {
+    padding: 14px 18px calc(104px + var(--safe-bottom));
+  }
+
+  .guided-summary-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .guided-stat-cell {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .guided-stat-cell:nth-child(even) {
+    border-right: none;
+    padding-left: 12px;
+  }
+
+  .guided-stat-cell:nth-last-child(-n+2) {
+    border-bottom: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .studio-topbar {
+    padding: 0 10px;
+  }
+
+  .home-view,
+  .study-view,
+  .review-view,
+  .jp-workshop {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .home-ja-sentence {
+    font-size: 23px;
+    line-height: 1.94;
+  }
+
+  .study-level-pill {
+    padding: 0 9px;
+    font-size: 12px;
+    min-height: 32px;
+  }
+
+  #guided-set-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
+  }
+
+  .guided-replay-jp {
+    font-size: 17px;
+  }
+
+  .review-card-shell {
+    padding: 18px 14px;
+  }
+
+  .review-sentence-jp {
+    font-size: 20px;
   }
 }

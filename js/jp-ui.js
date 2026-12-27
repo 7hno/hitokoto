@@ -1924,17 +1924,18 @@
 
       const head = document.createElement('div');
       head.className = 'guided-step-row';
-      const kicker = document.createElement('span');
-      kicker.className = 'home-origin-label';
+      const kicker = document.createElement('h2');
+      kicker.className = 'guided-summary-title';
       kicker.textContent = '本组本轮小结';
       const subTag = document.createElement('span');
       subTag.className = 'home-index-label';
       subTag.textContent = setObj.shortTitle;
       head.append(kicker, subTag);
 
-      const lead = document.createElement('p');
-      lead.className = 'guided-lead-copy';
-      lead.textContent = '下面先看当前这一组的本轮练习结果；撤提示独立听懂与借助提示理解已分开记录。';
+      // 先展示这组 3 句的共同规律与学过的日语原句，统计数字作为辅助信息放下方
+      const ruleLead = document.createElement('p');
+      ruleLead.className = 'guided-summary-rule';
+      ruleLead.textContent = setObj.description || setObj.groupTheme || '下面回顾这一组学过的原句与理解变化。';
 
       const grid = document.createElement('div');
       grid.className = 'guided-summary-stats';
@@ -1958,7 +1959,7 @@
 
       const replayTitle = document.createElement('div');
       replayTitle.className = 'study-section-label';
-      replayTitle.textContent = `本组 ${total} 句快速回听`;
+      replayTitle.textContent = `本组 ${total} 句原句与理解变化`;
 
       // 今日跨组累计单独收在下方轻条，与本组本轮彻底区分（且只计仍有效的今日新增卡片）
       const dailyAddedActive = (dp.addedCardIds || []).filter((id) => activeCardIdSet.has(id)).length;
@@ -1970,6 +1971,10 @@
         `练过 ${dp.practicedIds.length} 句 / 撤提示听懂 ${dp.breakthroughIds.length} 句 / 借助提示 ${(dp.assistedIds || []).length} 句 / 盲听回忆 ${fsrsToday} 次 / 加入复习 ${dailyAddedActive} 张`
       );
       dailyStrip.append(dailyTitle, dailyText);
+
+      const auxWrap = document.createElement('div');
+      auxWrap.className = 'guided-summary-aux';
+      auxWrap.append(grid, dailyStrip);
 
       const note = document.createElement('p');
       note.className = 'guided-sub-copy';
@@ -2017,7 +2022,7 @@
       homeBtn.addEventListener('click', exitGuidedToHome);
       secRow.append(freeBtn, homeBtn);
 
-      el.guidedCard.append(head, lead, grid, replayTitle, replayList, dailyStrip, note, primaryRow, secRow);
+      el.guidedCard.append(head, ruleLead, replayTitle, replayList, auxWrap, note, primaryRow, secRow);
       return;
     }
 
@@ -2067,7 +2072,7 @@
 
       const lead = document.createElement('p');
       lead.className = 'guided-lead-copy';
-      lead.textContent = '先不看字，点下面播放听一遍原声，凭耳朵判断听懂了多少。';
+      lead.textContent = '先不看字听一遍原声，凭耳朵判断听懂了多少。';
 
       const audioRow = document.createElement('div');
       audioRow.className = 'guided-listen-controls';
@@ -2096,7 +2101,7 @@
       if (st.guidedPlaying) {
         const wave = document.createElement('div');
         wave.className = 'guided-wave-status';
-        wave.innerHTML = '<span class="guided-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>正在播放原声</span>';
+        wave.innerHTML = '<span class="guided-play-dot" aria-hidden="true"></span><span class="guided-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>正在播放原声</span>';
         listenStage.appendChild(wave);
       }
 
@@ -2118,8 +2123,8 @@
       const qTitle = document.createElement('p');
       qTitle.className = 'guided-question-title';
       qTitle.textContent = hasListened
-        ? '这句原声，你刚才听懂了吗？'
-        : '请先点上方「播放原声」听一遍，播放后解锁下方自评';
+        ? '刚才这句听懂了吗？'
+        : '听完原声后即可选择';
 
       const rateGrid = document.createElement('div');
       rateGrid.className = 'guided-rating-grid';
@@ -2441,7 +2446,7 @@
       if (st.guidedPlaying) {
         const wave = document.createElement('div');
         wave.className = 'guided-wave-status';
-        wave.innerHTML = '<span class="guided-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>正在播放原声</span>';
+        wave.innerHTML = '<span class="guided-play-dot" aria-hidden="true"></span><span class="guided-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>正在播放原声</span>';
         listenStage.appendChild(wave);
       }
 

@@ -18,11 +18,11 @@
   const NOTES_KEY = 'shadow_pitch_lab_notes_v1';
 
   const PALETTE_META = {
-    indigo: { label: '青瓷靛', light: '#F5F7FA', dark: '#141619' },
-    matcha: { label: '若竹绿', light: '#F5F7F5', dark: '#141618' },
-    ink: { label: '素墨灰', light: '#F6F6F5', dark: '#141517' },
-    wisteria: { label: '淡藤紫', light: '#F7F6FA', dark: '#151519' },
-    vermilion: { label: '暖纸朱', light: '#F7F4EE', dark: '#161618' },
+    indigo: { label: '和纸靛', light: '#F5F2EB', dark: '#161719' },
+    matcha: { label: '若竹绿', light: '#F4F6F3', dark: '#151716' },
+    ink: { label: '素墨灰', light: '#F6F5F2', dark: '#151617' },
+    wisteria: { label: '淡藤紫', light: '#F6F5F9', dark: '#161519' },
+    vermilion: { label: '暖纸朱', light: '#F7F3EC', dark: '#171616' },
   };
 
   const prefs = loadPrefs();

@@ -10,44 +10,54 @@
 
   function getPalette() {
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const rootStyle = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    const readVar = (name, fallback) => {
+      if (!rootStyle) return fallback;
+      const v = rootStyle.getPropertyValue(name).trim();
+      return v || fallback;
+    };
+    const accent = readVar('--accent', isDark ? '#8AB3D1' : '#1E3A50');
+    const accentSolid = readVar('--accent-solid', isDark ? '#264D6B' : '#1E3A50');
+    const vermilion = readVar('--vermilion', isDark ? '#DF6A56' : '#C84B36');
+    const teal = readVar('--teal', isDark ? '#6BBF9F' : '#2E6F5E');
     return isDark
       ? {
-          bg: 'rgba(26, 22, 20, 0.56)',
-          grid: 'rgba(255,244,234,0.08)',
-          zeroLine: 'rgba(255,244,234,0.22)',
-          text: '#B9ABA0',
-          ink: '#F5EFEA',
-          refLine: '#FF7A45',
-          refGlow: 'rgba(255,122,69,0.20)',
-          userLine: '#34D399',
-          userGlow: 'rgba(52,211,153,0.18)',
-          warnBand: 'rgba(251,191,36,0.20)',
-          cursor: '#FFF7F0',
-          waveBar: 'rgba(185,171,160,0.30)',
-          waveActive: 'rgba(255,122,69,0.78)',
-          segFill: 'rgba(255,122,69,0.16)',
-          segBorder: 'rgba(255,244,234,0.12)',
-          handleBg: '#FF7A45',
-          handleText: '#12100F',
+          bg: readVar('--bg-surface', '#1C1E21'),
+          grid: 'rgba(235, 231, 222, 0.075)',
+          zeroLine: 'rgba(235, 231, 222, 0.20)',
+          text: '#9B978E',
+          ink: '#EAE7E0',
+          refLine: accent,
+          refGlow: 'rgba(138, 179, 209, 0.14)',
+          userLine: teal,
+          userGlow: 'rgba(107, 191, 159, 0.14)',
+          warnBand: 'rgba(223, 106, 86, 0.18)',
+          cursor: vermilion,
+          waveBar: 'rgba(155, 151, 142, 0.28)',
+          waveActive: accent,
+          segFill: 'rgba(138, 179, 209, 0.12)',
+          segBorder: 'rgba(235, 231, 222, 0.12)',
+          handleBg: accentSolid,
+          handleText: '#F5F2EB',
         }
       : {
-          bg: 'rgba(255, 252, 248, 0.62)',
-          grid: 'rgba(44,30,20,0.065)',
-          zeroLine: 'rgba(44,30,20,0.20)',
-          text: '#7A6B60',
-          ink: '#1F1916',
-          refLine: '#E14B2A',
-          refGlow: 'rgba(225,75,42,0.13)',
-          userLine: '#0F8B6D',
-          userGlow: 'rgba(15,139,109,0.14)',
-          warnBand: 'rgba(217,119,6,0.18)',
-          cursor: '#1F1916',
-          waveBar: 'rgba(122,107,96,0.26)',
-          waveActive: 'rgba(225,75,42,0.78)',
-          segFill: 'rgba(225,75,42,0.11)',
-          segBorder: 'rgba(44,30,20,0.09)',
-          handleBg: '#E14B2A',
-          handleText: '#FFFFFF',
+          bg: readVar('--bg-surface', '#FAF8F3'),
+          grid: 'rgba(30, 58, 80, 0.07)',
+          zeroLine: 'rgba(30, 58, 80, 0.20)',
+          text: '#7D7A72',
+          ink: '#262829',
+          refLine: accent,
+          refGlow: 'rgba(30, 58, 80, 0.10)',
+          userLine: teal,
+          userGlow: 'rgba(46, 111, 94, 0.11)',
+          warnBand: 'rgba(200, 75, 54, 0.14)',
+          cursor: vermilion,
+          waveBar: 'rgba(125, 122, 114, 0.28)',
+          waveActive: accent,
+          segFill: 'rgba(30, 58, 80, 0.08)',
+          segBorder: 'rgba(30, 58, 80, 0.14)',
+          handleBg: accentSolid,
+          handleText: '#FAF8F3',
         };
   }
 
