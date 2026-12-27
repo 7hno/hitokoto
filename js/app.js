@@ -446,7 +446,9 @@
       return;
     }
     el.stageExampleBox.hidden = false;
-    el.stageExampleLicense.textContent = `来源：${ex.sourceCredit} / 许可：${ex.license}`;
+    if (el.stageExampleLicense) {
+      el.stageExampleLicense.textContent = `来源：${ex.sourceCredit} / 许可：${ex.license}`;
+    }
 
     el.stageChunkBar.textContent = '';
     const chunks = Array.isArray(ex.chunks) ? ex.chunks : [];

@@ -499,6 +499,7 @@
     migrationStatusBox: document.getElementById('migration-status-box'),
     btnRunMigrationCheck: document.getElementById('btn-run-migration-check'),
     btnVerifyStorageHealth: document.getElementById('btn-verify-storage-health'),
+    aboutCreditsList: document.getElementById('about-credits-list'),
 
     // 建卡模态框
     cardModal: document.getElementById('card-modal'),
@@ -783,7 +784,7 @@
           const speakBtn = document.createElement('button');
           speakBtn.type = 'button';
           speakBtn.className = 'chunk-speak-mini';
-          speakBtn.textContent = '听词音（合成）';
+          speakBtn.textContent = '听词音';
           speakBtn.addEventListener('click', () => speakJp(ck.reading || ck.text, 0.88));
           headLine.append(title, speakBtn);
           const desc = document.createElement('span');
@@ -866,20 +867,9 @@
       el.btnHomeImport.hidden = false;
     } else if (showRecent) {
       const { last, matchedEx, matchedScene } = recentTarget;
-      const originTxt = (matchedEx && matchedEx.audioType === 'real_human') || last.audioType === 'real_human'
-        ? '真人原声'
-        : (last.audioType === 'user_import' ? '本地原声' : '合成示例');
-      el.homeContextTag.textContent = `上次精听 / ${originTxt}`;
+      el.homeContextTag.textContent = '上次精听';
       el.homeContextIndex.textContent = (matchedEx && matchedEx.title) || last.title || '';
-      if (el.homeSourceLink) {
-        if (matchedEx && matchedEx.sourceUrl) {
-          el.homeSourceLink.hidden = false;
-          el.homeSourceLink.href = matchedEx.sourceUrl;
-          el.homeSourceLink.textContent = `Tatoeba (${matchedEx.speaker || 'yomi'}, ${matchedEx.license || 'CC BY-NC 4.0'})`;
-        } else {
-          el.homeSourceLink.hidden = true;
-        }
-      }
+      if (el.homeSourceLink) el.homeSourceLink.hidden = true;
 
       el.homeDueWrap.hidden = true;
       el.homeJaWrap.hidden = false;
@@ -910,19 +900,9 @@
       el.btnHomeImport.hidden = false;
     } else if (curEx) {
       const idx = ((st.homeExampleIdx % examples.length) + examples.length) % examples.length;
-      el.homeContextTag.textContent = curEx.audioType === 'real_human'
-        ? `真人原声 / ${curEx.levelLabel || ''}`
-        : '合成示例';
+      el.homeContextTag.textContent = curEx.levelLabel || '精选例句';
       el.homeContextIndex.textContent = `${idx + 1} / ${examples.length}`;
-      if (el.homeSourceLink) {
-        if (curEx.sourceUrl) {
-          el.homeSourceLink.hidden = false;
-          el.homeSourceLink.href = curEx.sourceUrl;
-          el.homeSourceLink.textContent = `Tatoeba (${curEx.speaker || 'yomi'}, ${curEx.license || 'CC BY-NC 4.0'})`;
-        } else {
-          el.homeSourceLink.hidden = true;
-        }
-      }
+      if (el.homeSourceLink) el.homeSourceLink.hidden = true;
 
       el.homeDueWrap.hidden = true;
       el.homeJaWrap.hidden = false;
@@ -983,10 +963,7 @@
       const intentTag = document.createElement('span');
       intentTag.className = 'scene-cat-tag';
       intentTag.textContent = ex.intent;
-      const origin = document.createElement('span');
-      origin.className = 'origin-tag ' + (ex.audioType === 'real_human' ? 'is-human' : 'is-synth');
-      origin.textContent = ex.audioType === 'real_human' ? '真人原声' : '合成示例';
-      top.append(intentTag, origin);
+      top.append(intentTag);
 
       const jpLine = document.createElement('div');
       jpLine.className = 'v02-example-jp';
@@ -997,11 +974,7 @@
       zhLine.className = 'v02-example-zh';
       zhLine.textContent = ex.zh;
 
-      const licLine = document.createElement('div');
-      licLine.className = 'v02-example-license';
-      licLine.textContent = `${ex.sourceCredit} / ${ex.license}`;
-
-      main.append(top, jpLine, zhLine, licLine);
+      main.append(top, jpLine, zhLine);
 
       const act = document.createElement('div');
       act.className = 'sub-group';
@@ -1067,20 +1040,10 @@
     el.btnStudyPrev.disabled = list.length <= 1;
     el.btnStudyNext.disabled = list.length <= 1;
 
-    el.studyOriginTag.textContent = ex.audioType === 'real_human'
-      ? `真人原声 / ${ex.levelLabel || ''}`
-      : '合成示例';
+    el.studyOriginTag.textContent = ex.levelLabel || '精选例句';
     el.studyIntentTag.textContent = ex.intent || '';
 
-    if (el.studySourceLink) {
-      if (ex.sourceUrl) {
-        el.studySourceLink.hidden = false;
-        el.studySourceLink.href = ex.sourceUrl;
-        el.studySourceLink.textContent = `Tatoeba (${ex.speaker || 'yomi'}, ${ex.license || 'CC BY-NC 4.0'})`;
-      } else {
-        el.studySourceLink.hidden = true;
-      }
-    }
+    if (el.studySourceLink) el.studySourceLink.hidden = true;
 
     const maskOn = st.studyBlind && !st.studyBlindRevealed;
     el.btnStudyToggleBlind.textContent = st.studyBlind ? '取消盲听遮罩' : '盲听遮罩';
@@ -1094,9 +1057,7 @@
     el.studyZhText.textContent = ex.zh || '';
 
     el.studyPlayIcon.innerHTML = st.studyPlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
-    el.studyPlayLabel.textContent = st.studyPlaying
-      ? '暂停播放'
-      : (ex.audioType === 'real_human' ? '播放真人原声' : '播放合成示例');
+    el.studyPlayLabel.textContent = st.studyPlaying ? '暂停播放' : '播放这句';
     el.btnStudySlow.classList.toggle('is-active', st.studyRate < 1);
     el.btnStudySlow.textContent = st.studyRate < 1 ? '0.75× 慢播（开）' : '0.75× 慢播';
     el.btnStudyLoop.classList.toggle('is-active', st.studyLoop);
@@ -1129,7 +1090,7 @@
       wordBtn.type = 'button';
       wordBtn.className = 'study-chunk-word-btn';
       wordBtn.setAttribute('lang', 'ja');
-      wordBtn.title = '点听单字词块读音（系统语音合成）';
+      wordBtn.title = '点听读音';
       wordBtn.textContent = ck.text;
       wordBtn.addEventListener('click', () => speakJp(ck.reading || ck.text, 0.88));
       const read = document.createElement('span');
@@ -1157,7 +1118,7 @@
       speakBtn.type = 'button';
       speakBtn.className = 'home-assist-btn';
       speakBtn.textContent = '听词音';
-      speakBtn.title = '播放该词块读音（系统语音合成）';
+      speakBtn.title = '点听该词读音';
       speakBtn.addEventListener('click', () => speakJp(ck.reading || ck.text, 0.88));
 
       const addBtn = document.createElement('button');
@@ -1185,7 +1146,7 @@
       jpSpan.textContent = `${i + 1}. ${item.jp}`;
       const metaSpan = document.createElement('span');
       metaSpan.className = 'study-catalog-meta';
-      metaSpan.textContent = `${item.levelLabel || ''}${item.audioType === 'real_human' ? '' : ' / 合成'}`;
+      metaSpan.textContent = item.levelLabel || '';
       btn.append(jpSpan, metaSpan);
       btn.addEventListener('click', () => {
         stopLocalPlayer();
@@ -1254,7 +1215,7 @@
     await bookmarkStageClip({
       note: `${ex.jp}\n${ex.zh}`,
       hint: ex.tip || '',
-      sourceTitle: ex.sourceCredit ? `${ex.title}（${ex.sourceCredit}）` : ex.title,
+      sourceTitle: ex.title,
       audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
       sourceCredit: ex.sourceCredit || '',
       license: ex.license || '',
@@ -1276,7 +1237,7 @@
     openCreateCardFromStage({
       note: `${ex.jp}\n${ex.zh}`,
       hint: ex.tip || '',
-      sourceTitle: ex.sourceCredit ? `${ex.title}（${ex.sourceCredit}）` : ex.title,
+      sourceTitle: ex.title,
       audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
       sourceCredit: ex.sourceCredit || '',
       license: ex.license || '',
@@ -2003,10 +1964,8 @@
     const batchTotal = st.reviewSession.batchDone + st.reviewSession.activeQueueIds.length;
     progressSpan.textContent = `本组第 ${st.reviewSession.batchDone + 1} / ${batchTotal} 张`;
     const typeSpan = document.createElement('span');
-    typeSpan.className = 'origin-tag ' + (audioResolved && !audioResolved.isTempSynth ? 'is-human' : 'is-synth');
-    typeSpan.textContent = !audioResolved
-      ? '缺少原声音频'
-      : (audioResolved.isTempSynth ? '临时合成示范' : '原声盲听');
+    typeSpan.className = 'origin-tag ' + (audioResolved ? 'is-human' : 'is-synth');
+    typeSpan.textContent = audioResolved ? '盲听回忆' : '缺少音频';
     head.append(progressSpan, typeSpan);
 
     // 正面播放区
@@ -2575,6 +2534,19 @@
     const mig = s.migrations || {};
     el.migrationStatusBox.textContent =
       `调度算法锁定：${StudyCore.FSRS_LIB_VERSION}（目标保持率 90%，每日新卡默认 5 张） / 数据结构版本 v${StudyCore.SCHEMA_VERSION} / 旧版数据迁移：${mig.legacyV1Done ? `已完成（${mig.migratedAt || ''}）` : '尚未执行'}`;
+
+    if (el.aboutCreditsList) {
+      el.aboutCreditsList.textContent = '';
+      (JP.CURATED_V02_EXAMPLES || []).forEach((ex) => {
+        if (!ex.sourceUrl) return;
+        const a = document.createElement('a');
+        a.href = ex.sourceUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = `#${ex.tatoebaId || ex.materialId} (${ex.speaker || 'Tatoeba'})`;
+        el.aboutCreditsList.appendChild(a);
+      });
+    }
   }
 
   async function exportFullBackupAction() {

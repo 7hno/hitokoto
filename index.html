@@ -132,9 +132,8 @@
       <article id="home-canvas" class="home-canvas">
         <div class="home-kicker-row">
           <div class="home-kicker-left">
-            <span id="home-context-tag" class="home-origin-label">真人原声</span>
-            <span id="home-context-index" class="home-index-label">1 / 15</span>
-            <a id="home-source-link" class="home-source-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Tatoeba 来源</a>
+            <span id="home-context-tag" class="home-origin-label">新手入门</span>
+            <span id="home-context-index" class="home-index-label">1 / 17</span>
           </div>
           <button id="btn-home-assist-toggle" type="button" class="home-assist-btn" aria-expanded="false" aria-controls="home-assist-drawer">
             <span id="home-assist-label">阅读辅助</span>
@@ -215,9 +214,8 @@
       <article class="study-canvas">
         <div class="home-kicker-row">
           <div class="home-kicker-left">
-            <span id="study-origin-tag" class="home-origin-label">真人原声</span>
+            <span id="study-origin-tag" class="home-origin-label">新手入门</span>
             <span id="study-intent-tag" class="home-index-label"></span>
-            <a id="study-source-link" class="home-source-link" href="#" target="_blank" rel="noopener noreferrer" hidden>原句来源</a>
           </div>
           <button id="btn-study-toggle-blind" type="button" class="home-assist-btn">盲听遮罩</button>
         </div>
@@ -252,10 +250,7 @@
 
         <!-- 本句重点词块与一键加入复习 -->
         <div class="study-chunks-section">
-          <div class="study-chunks-head">
-            <div class="study-section-label">重点词块与易混对比</div>
-            <span class="pitch-aux-hint">单字词块读音：系统语音合成</span>
-          </div>
+          <div class="study-section-label">重点词块与易混对比</div>
           <div id="study-chunks-list" class="study-chunks-list"></div>
           <p id="study-tip-text" class="study-tip-text"></p>
         </div>
@@ -287,7 +282,6 @@
         <div class="lyric-meta-row">
           <div class="lyric-meta-left">
             <span id="source-title-display" class="source-pill">未载入素材</span>
-            <span id="audio-origin-badge" class="origin-tag">临时合成示范</span>
             <span id="seg-progress-tag" class="mono-tag">第 1 / 1 句</span>
           </div>
           <div class="lyric-actions">
@@ -306,7 +300,6 @@
 
         <!-- 示例词块交互条（按双预设显示单听词块、核对假名与按需展开中文） -->
         <div id="stage-example-box" class="stage-example-box" hidden>
-          <div id="stage-example-license" class="example-license-line"></div>
           <div id="stage-chunk-bar" class="stage-chunk-bar"></div>
           <div id="stage-chunk-detail" class="stage-chunk-detail" hidden></div>
           <div class="stage-reveal-row">
@@ -445,7 +438,7 @@
           <button type="button" class="seg-tab is-active" data-jp-sub="collection">收藏与卡片</button>
           <button type="button" class="seg-tab" data-jp-sub="explore">示例与内容包</button>
           <button type="button" class="seg-tab" data-jp-sub="tools">查阅工具</button>
-          <button type="button" class="seg-tab" data-jp-sub="backup">备份与迁移</button>
+          <button type="button" class="seg-tab" data-jp-sub="backup">备份与关于</button>
         </div>
       </div>
 
@@ -476,8 +469,8 @@
 
         <section class="pack-section">
           <div class="pack-section-head">
-            <h3>精选有声句集（15 条 Tatoeba 真人原声 + 2 条补充合成）</h3>
-            <span class="pack-sub-note">真人示例与录音来自 Tatoeba（https://tatoeba.org），录音者 yomi / Mizu，许可 CC BY-NC 4.0（非商业，须署名）</span>
+            <h3>精选有声句集（17 句）</h3>
+            <span class="pack-sub-note">按难度梯度筛选，点进即可精听与拆词</span>
           </div>
           <div id="library-curated-tabs" class="study-level-tabs" role="tablist" aria-label="资料库例句难度筛选">
             <button type="button" class="study-level-pill is-active" data-lib-level="all">全部 (17)</button>
@@ -576,7 +569,6 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                 <span>听读音</span>
               </button>
-              <span id="jp-pitch-audio-origin" class="pitch-audio-origin">合成读音（系统日语语音）</span>
             </div>
           </section>
 
@@ -591,7 +583,7 @@
             <p id="jp-pitch-note" class="pitch-note-text"></p>
             <div class="pitch-aux-actions">
               <button id="btn-pitch-play-synth" type="button" class="home-assist-btn">听音高走向</button>
-              <span class="pitch-aux-hint">纯音高合成示意，仅用于听清高低落差</span>
+              <span class="pitch-aux-hint">听高低落差示意</span>
               <button id="btn-pitch-send-stage" type="button" class="home-link-btn pitch-aux-lab-link">送入语调实验室</button>
             </div>
           </section>
@@ -674,6 +666,16 @@
             <button id="btn-verify-storage-health" type="button" class="mini-pill">检测本机数据库存储状态</button>
           </div>
         </section>
+
+        <!-- 合规署名与音频说明统一收纳在低频折叠区，不打扰日常学习界面 -->
+        <details id="about-credits-details" class="about-credits-details">
+          <summary class="about-credits-summary">关于与音频素材致谢</summary>
+          <div class="about-credits-body">
+            <p>ひとこと（Hitokoto）内置的 15 条精选日语例句音频来自 <a href="https://tatoeba.org/" target="_blank" rel="noopener noreferrer">Tatoeba</a>，由 <strong>yomi</strong> 与 <strong>Mizu</strong> 录制，遵循 <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC 4.0（署名-非商业性使用）</a> 协议。</p>
+            <p>补充句型（2 条）、单字词块点听与声调高低走向示意使用浏览器或本地语音合成；复习调度基于开源库 <code>ts-fsrs</code>（MIT 许可）。</p>
+            <div id="about-credits-list" class="about-credits-links"></div>
+          </div>
+        </details>
       </div>
     </section>
 
