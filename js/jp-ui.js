@@ -5662,12 +5662,13 @@
     }
 
     const pat = JP.computePitchPattern(morae, effectiveAcc);
+    const hasKanjiInInput = hasRawText && JP.containsKanji(st.pitchText);
     if (!hasRawText) {
       el.pitchTypeTitle.textContent = '输入假名后可查看拍数与声调';
     } else if (isKanjiBlocked) {
       el.pitchTypeTitle.textContent = st.pitchCandidates.length > 0
         ? '检测到汉字，请先选择读音'
-        : '读音待确认，请补充纯假名';
+        : (hasKanjiInInput ? '读音待确认，请补充纯假名' : '请输入日语假名');
     } else if (pat.unknown) {
       el.pitchTypeTitle.textContent = `共 ${n} 拍 / 声调待确认`;
     } else if (isVerified) {
@@ -5707,7 +5708,9 @@
         });
         box.appendChild(candWrap);
       } else {
-        tip.textContent = `「${st.pitchText}」含未确认读音的汉字，本地词典暂未收录，暂停计拍与绘图。请补充纯假名（如 きょう / がっこう）后再查看拍数与声调。`;
+        tip.textContent = hasKanjiInInput
+          ? `「${st.pitchText}」含未确认读音的汉字，本地词典暂未收录，暂停计拍与绘图。请补充纯假名（如 きょう / がっこう）后再查看拍数与声调。`
+          : `「${st.pitchText}」不是纯假名，暂不计拍与绘图。请直接输入日语平假名或片假名（如 あめ / スーパー）后再查看拍数与声调。`;
         box.appendChild(tip);
       }
       el.pitchSvgBox.appendChild(box);
@@ -5907,7 +5910,10 @@
 
         grp.items.forEach((item) => {
           const acc = JP.parseAccentValue(item.accent);
-          const active = st.pitchText === item.kana && st.pitchAccent === acc && (!st.pitchKanji || st.pitchKanji === item.kanji);
+          const active = st.pitchAccentSource === 'verified_dict'
+            && st.pitchKana === item.kana
+            && st.pitchAccent === acc
+            && (!st.pitchKanji || st.pitchKanji === item.kanji);
           const row = document.createElement('div');
           row.className = 'pitch-pair-member' + (active ? ' is-active' : '');
 
@@ -5978,7 +5984,10 @@
       flatList.className = 'pitch-flat-list';
       singleItems.forEach((item) => {
         const acc = JP.parseAccentValue(item.accent);
-        const active = st.pitchText === item.kana && st.pitchAccent === acc;
+        const active = st.pitchAccentSource === 'verified_dict'
+          && st.pitchKana === item.kana
+          && st.pitchAccent === acc
+          && (!st.pitchKanji || st.pitchKanji === item.kanji);
         const row = document.createElement('div');
         row.className = 'pitch-flat-row' + (active ? ' is-active' : '');
 
@@ -7158,6 +7167,12 @@
   el.pitchInput.addEventListener('input', (e) => {
     if (pitchComposing || (e && e.isComposing)) return;
     handlePitchManualInput(el.pitchInput.value);
+  });
+  el.pitchInput.addEventListener('blur', () => {
+    if (pitchComposing) {
+      pitchComposing = false;
+      handlePitchManualInput(el.pitchInput.value);
+    }
   });
   el.pitchSearch.addEventListener('input', () => { st.pitchSearch = el.pitchSearch.value; renderPitchLexicon(); });
   el.btnPitchSynth.addEventListener('click', () => {
