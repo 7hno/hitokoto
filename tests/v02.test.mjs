@@ -736,4 +736,260 @@ await test('11. [v0.3 P0 新增异常路径] 音频三分级与404禁回退合�
   assert.equal(sumBUpgraded.items[0].statusText, '撤提示后听懂');
 });
 
-console.log(`=== 完成：${passed}/11 组 v0.2/v0.3 核心验收测试通过 ===`);
+await test('12. [实验版 约朋友见面 3 句组、口头题配置与静态三维度标签校验] 零 schema 改动且全部短 ID 有显示名映射', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { fileURLToPath } = require('node:url');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+  assert.equal(StudyCore.SCHEMA_VERSION, 2, '用户本地存储 SCHEMA_VERSION 必须保持 2（零 schema 改动）');
+
+  const invite = JP.GUIDED_SETS.find((s) => s.id === 'guided_invite_3');
+  assert.ok(invite, '缺少「约朋友见面」实验组 guided_invite_3');
+  assert.deepEqual(invite.materialIds, ['tatoeba_3024516', 'tatoeba_3978901', 'tatoeba_1656230']);
+
+  // 3 句全部复用现有真人原声且 focusChunk 存在
+  for (const matId of invite.materialIds) {
+    const ex = JP.CURATED_V02_EXAMPLES.find((e) => e.materialId === matId);
+    assert.ok(ex, `缺少例句 ${matId}`);
+    assert.equal(ex.audioType, 'real_human');
+    const mp3Path = path.join(root, ex.audioUrl.replace(/^\.\//, ''));
+    assert.ok(fs.existsSync(mp3Path), `缺少真人音频文件 ${ex.audioUrl}`);
+    const fId = invite.focusChunkIds && invite.focusChunkIds[matId];
+    assert.ok(ex.chunks.some((c) => c.id === fId), `${matId} 缺少对应焦点词块 ${fId}`);
+  }
+
+  // 口头题配置完整：题干 + 两层参考表达（第二层保持随意体说明，description 不泄露原句日文）
+  assert.ok(invite.oralTask && invite.oralTask.id === 'oral_invite_tomorrow_free');
+  assert.equal(invite.oralTask.prompt, '周末改到明天，你怎么问朋友有没有空？');
+  assert.equal(invite.oralTask.primaryRef.jp, '明日、暇？');
+  assert.equal(invite.oralTask.secondaryRef.jp, '明日、予定ある？');
+  assert.ok(!invite.oralTask.secondaryRef.note.includes('正式') && !invite.oralTask.secondaryRef.note.includes('礼貌'));
+  assert.ok(!invite.description.includes('暇'), '小结规律概括不得直接泄露口头题目标词');
+
+  // A -> B -> C -> A 顺序循环回归测试：三组均可自然到达
+  const step1 = StudyCore.getNextGuidedSet(JP.GUIDED_SETS, 'guided_teru_3');
+  const step2 = StudyCore.getNextGuidedSet(JP.GUIDED_SETS, step1.id);
+  const step3 = StudyCore.getNextGuidedSet(JP.GUIDED_SETS, step2.id);
+  assert.equal(step1.id, 'guided_invite_3');
+  assert.equal(step2.id, 'guided_chau_3');
+  assert.equal(step3.id, 'guided_teru_3');
+
+  // 口头题尝试记录：跳过不计入尝试次数，有效自评同轮不重复累加、跨轮次 +1
+  const skip1 = StudyCore.applyOralAttemptRecord(null, { status: 'skipped', setId: 'guided_invite_3', sessionId: 'gs_o1' });
+  assert.equal(skip1.count, 0);
+  assert.equal(skip1.lastSkippedSessionId, 'gs_o1');
+  const skip2 = StudyCore.applyOralAttemptRecord(skip1, { status: 'skipped', setId: 'guided_invite_3', sessionId: 'gs_o2' });
+  assert.equal(skip2.count, 0);
+  const rated1 = StudyCore.applyOralAttemptRecord(skip2, { status: 'spoken', setId: 'guided_invite_3', sessionId: 'gs_o2' });
+  assert.equal(rated1.count, 1);
+  assert.equal(rated1.status, 'spoken');
+  const rated1SameRound = StudyCore.applyOralAttemptRecord(rated1, { status: 'with_ref', setId: 'guided_invite_3', sessionId: 'gs_o2' });
+  assert.equal(rated1SameRound.count, 1);
+  assert.equal(rated1SameRound.status, 'with_ref');
+  const skipNextRound = StudyCore.applyOralAttemptRecord(rated1SameRound, { status: 'skipped', setId: 'guided_invite_3', sessionId: 'gs_o3' });
+  assert.equal(skipNextRound.count, 1);
+  assert.equal(skipNextRound.lastSkippedSessionId, 'gs_o3');
+  const ratedNextRound = StudyCore.applyOralAttemptRecord(skipNextRound, { status: 'not_yet', setId: 'guided_invite_3', sessionId: 'gs_o4' });
+  assert.equal(ratedNextRound.count, 2);
+  assert.equal(ratedNextRound.status, 'not_yet');
+
+  // 静态三维度标签与显示名映射完整，保留 intent 与 level
+  assert.ok(JP.TAG_LABELS && JP.TAG_LABELS.scene && JP.TAG_LABELS.structure && JP.TAG_LABELS.interest);
+  for (const ex of JP.CURATED_V02_EXAMPLES) {
+    assert.ok(typeof ex.intent === 'string' && ex.intent.length > 0, `${ex.materialId} 丢失 intent`);
+    assert.ok(typeof ex.level === 'string' && ex.level.length > 0, `${ex.materialId} 丢失 level`);
+    assert.ok(ex.tags && Array.isArray(ex.tags.scene) && Array.isArray(ex.tags.structure) && Array.isArray(ex.tags.interest));
+    for (const dim of ['scene', 'structure', 'interest']) {
+      for (const tagId of ex.tags[dim]) {
+        assert.ok(JP.TAG_LABELS[dim][tagId], `${ex.materialId} 标签 ${dim}.${tagId} 缺少显示名映射`);
+      }
+    }
+  }
+  // 确认「约见」三句未误标无关兴趣
+  for (const matId of invite.materialIds) {
+    const ex = JP.CURATED_V02_EXAMPLES.find((e) => e.materialId === matId);
+    assert.ok(ex.tags.scene.includes('invite_meetup'));
+    assert.deepEqual(ex.tags.interest, []);
+  }
+});
+
+await test('13. [跨组返回定位回归测试] バス停で待ってるよ。跨 guided_teru_3 与 guided_invite_3 切自由精听再切回绝不冲掉会话', async () => {
+  const sets = JP.GUIDED_SETS;
+  const teruIdx = sets.findIndex((s) => s.id === 'guided_teru_3');
+  const inviteIdx = sets.findIndex((s) => s.id === 'guided_invite_3');
+  assert.ok(teruIdx >= 0 && inviteIdx > teruIdx, '测试前提：guided_teru_3 排在 guided_invite_3 前面以复现共享句撞组场景');
+
+  // 13a. 正在「约朋友见面」练到第 3 句（バス停で待ってるよ。），停在 check 步骤且已播放 -> 切自由再切回，必须原样保留
+  const activeInviteGs = {
+    sessionId: 'gs_invite_active',
+    setId: 'guided_invite_3',
+    index: 2,
+    materialId: 'tatoeba_1656230',
+    step: 'check',
+    listenPlayed: true,
+    relistenPlayedClean: false,
+    inProgress: true,
+    results: { tatoeba_3024516: { firstRating: 'understood', practiced: true } },
+  };
+  const dSame = StudyCore.resolveGuidedReturnTarget(sets, activeInviteGs, 'tatoeba_1656230');
+  assert.equal(dSame.action, 'preserve');
+  assert.equal(dSame.setId, 'guided_invite_3');
+  assert.equal(dSame.index, 2);
+
+  // 13b. 切自由后改选同组第 1 句再切回 -> 留在 guided_invite_3，切换句索引且不丢 sessionId 与 results
+  const dInSet = StudyCore.resolveGuidedReturnTarget(sets, activeInviteGs, 'tatoeba_3024516');
+  assert.equal(dInSet.action, 'switch_in_set');
+  assert.equal(dInSet.setId, 'guided_invite_3');
+  assert.equal(dInSet.index, 0);
+
+  // 13c. 即使「约朋友见面」刚走完到 summary，切自由看第 3 句再切回 -> 仍优先回到 guided_invite_3，不跳去 guided_teru_3
+  const summaryInviteGs = Object.assign({}, activeInviteGs, { step: 'summary', inProgress: false });
+  const dAfterSummary = StudyCore.resolveGuidedReturnTarget(sets, summaryInviteGs, 'tatoeba_1656230');
+  assert.equal(dAfterSummary.action, 'start_matched');
+  assert.equal(dAfterSummary.setId, 'guided_invite_3');
+  assert.equal(dAfterSummary.index, 2);
+
+  // 13d. 切自由后改选只在 guided_teru_3 里的句子再切回 -> 合理切到 guided_teru_3
+  const dOtherSet = StudyCore.resolveGuidedReturnTarget(sets, activeInviteGs, 'tatoeba_3565442');
+  assert.equal(dOtherSet.action, 'start_matched');
+  assert.equal(dOtherSet.setId, 'guided_teru_3');
+  assert.equal(dOtherSet.index, 0);
+
+  // 13e. 切自由后看非引导句再切回 -> 回到现有活跃组
+  const dNonGuided = StudyCore.resolveGuidedReturnTarget(sets, activeInviteGs, 'tatoeba_224884');
+  assert.equal(dNonGuided.action, 'fallback_existing');
+  assert.equal(dNonGuided.setId, 'guided_invite_3');
+  assert.equal(dNonGuided.index, 2);
+
+  // 13f. 双向完整恢复与盲听资格失效测试（Codex 补充 P0-9）
+  // 方向一：guided_teru_3 -> 共享句(relisten 已播) -> 自由精听查看原文 -> 返回原组：保留业务字段但 relistenPlayedClean 必须失效
+  const teruRelistenGs = {
+    sessionId: 'gs_teru_relisten',
+    setId: 'guided_teru_3',
+    index: 1,
+    materialId: 'tatoeba_1656230',
+    step: 'relisten',
+    firstRating: 'partial',
+    relistenRating: null,
+    listenPlayed: true,
+    relistenPlayedClean: true,
+    usedHint: false,
+    cardAddedId: 'card_keep_1',
+    cardAddedTarget: '待ってるよ',
+    inProgress: true,
+    results: { tatoeba_3565442: { firstRating: 'understood', practiced: true } },
+  };
+  const teruCleanReturn = StudyCore.applyGuidedReturnTransition(sets, teruRelistenGs, 'tatoeba_1656230', { exposedHintDuringFree: false });
+  assert.equal(teruCleanReturn.action, 'preserve');
+  assert.equal(teruCleanReturn.relistenInvalidated, false);
+  assert.equal(teruCleanReturn.session.setId, 'guided_teru_3');
+  assert.equal(teruCleanReturn.session.relistenPlayedClean, true);
+
+  const teruExposedReturn = StudyCore.applyGuidedReturnTransition(sets, teruRelistenGs, 'tatoeba_1656230', { exposedHintDuringFree: true });
+  assert.equal(teruExposedReturn.action, 'preserve');
+  assert.equal(teruExposedReturn.relistenInvalidated, true);
+  assert.equal(teruExposedReturn.session.setId, 'guided_teru_3');
+  assert.equal(teruExposedReturn.session.sessionId, 'gs_teru_relisten');
+  assert.equal(teruExposedReturn.session.materialId, 'tatoeba_1656230');
+  assert.equal(teruExposedReturn.session.step, 'relisten');
+  assert.equal(teruExposedReturn.session.firstRating, 'partial');
+  assert.equal(teruExposedReturn.session.listenPlayed, true);
+  assert.equal(teruExposedReturn.session.cardAddedId, 'card_keep_1');
+  assert.deepEqual(teruExposedReturn.session.results, teruRelistenGs.results);
+  assert.equal(teruExposedReturn.session.relistenPlayedClean, false, '自由精听展示原文后返回必须失效 relistenPlayedClean');
+  assert.equal(teruExposedReturn.session.usedHint, true);
+  assert.equal(StudyCore.canCommitGuidedBlindRelisten(teruExposedReturn.session, false), false, '不得沿用此前独立播放资格');
+
+  // 方向二：guided_invite_3 -> 共享句(relisten 已播) -> 自由精听查看原文 -> 返回原组：留在 guided_invite_3 且 relistenPlayedClean 失效
+  const inviteRelistenGs = Object.assign({}, teruRelistenGs, {
+    sessionId: 'gs_invite_relisten',
+    setId: 'guided_invite_3',
+    index: 2,
+    results: { tatoeba_3024516: { firstRating: 'understood', practiced: true } },
+  });
+  const inviteExposedReturn = StudyCore.applyGuidedReturnTransition(sets, inviteRelistenGs, 'tatoeba_1656230', { exposedHintDuringFree: true });
+  assert.equal(inviteExposedReturn.action, 'preserve');
+  assert.equal(inviteExposedReturn.relistenInvalidated, true);
+  assert.equal(inviteExposedReturn.session.setId, 'guided_invite_3');
+  assert.equal(inviteExposedReturn.session.sessionId, 'gs_invite_relisten');
+  assert.equal(inviteExposedReturn.session.index, 2);
+  assert.equal(inviteExposedReturn.session.step, 'relisten');
+  assert.equal(inviteExposedReturn.session.listenPlayed, true);
+  assert.equal(inviteExposedReturn.session.relistenPlayedClean, false);
+  assert.equal(StudyCore.canCommitGuidedBlindRelisten(inviteExposedReturn.session, false), false);
+
+  // 重新遮住独立播放成功后恢复资格
+  const replayOk = StudyCore.evaluateGuidedPlaySuccess(
+    inviteExposedReturn.session,
+    { reqId: 10, sessionId: 'gs_invite_relisten', materialId: 'tatoeba_1656230', step: 'relisten', peekOpen: false, peekSeq: 3, audioKind: 'real_human' },
+    { currentReqId: 10, currentPeekOpen: false, currentPeekSeq: 3 }
+  );
+  assert.equal(replayOk.accepted, true);
+  inviteExposedReturn.session.relistenPlayedClean = true;
+  assert.equal(StudyCore.canCommitGuidedBlindRelisten(inviteExposedReturn.session, false), true);
+});
+
+await test('14. [跨组建卡不串小结隔离测试] 在 guided_teru_3 对共享句建卡后，进入 guided_invite_3 本轮小结绝不串入历史建卡', async () => {
+  const invite = JP.GUIDED_SETS.find((s) => s.id === 'guided_invite_3');
+  const sharedEx = JP.CURATED_V02_EXAMPLES.find((e) => e.materialId === 'tatoeba_1656230');
+  const sharedChunk = sharedEx.chunks.find((c) => c.id === 'ck_1656230_matteru');
+
+  // 1. 先在 guided_teru_3 对共享句「バス停で待ってるよ。」建 1 张盲听复习卡
+  let st = StudyCore.createEmptyStudyState();
+  const created = StudyCore.createReviewCard(st, {
+    materialId: sharedEx.materialId,
+    sceneId: sharedEx.sceneId,
+    clipId: sharedEx.clipId,
+    targetText: sharedChunk.text,
+    prompt: sharedChunk.prompt,
+    answer: sharedChunk.answer,
+    audioType: 'real_human',
+    audioKind: 'real_human',
+  }, new Date('2026-12-27T09:00:00Z'));
+  assert.equal(created.ok, true);
+  st = created.state;
+  const teruCardId = created.card.cardId;
+  const activeCardSet = new Set(st.cards.filter((c) => !c.archived).map((c) => c.cardId));
+
+  // 2. 在新组 guided_invite_3 练完三句，共享句因复习池已有同表达，查重能命中且本轮未重复建卡（cardAddedId 为空）
+  const dups = StudyCore.findDuplicateCards(st, sharedChunk.text, 'audio_recall');
+  assert.equal(dups.length, 1);
+  assert.equal(dups[0].cardId, teruCardId);
+
+  const inviteRoundResults = {
+    tatoeba_3024516: { firstRating: 'understood', relistenRating: null, breakthrough: false, assisted: false, cardAddedId: '' },
+    tatoeba_3978901: { firstRating: 'partial', relistenRating: 'got_it', breakthrough: true, assisted: false, cardAddedId: '' },
+    tatoeba_1656230: { firstRating: 'understood', relistenRating: null, breakthrough: false, assisted: false, cardAddedId: '' },
+  };
+  const inviteSummary = StudyCore.computeGuidedRoundSummary(invite.materialIds, inviteRoundResults, activeCardSet);
+  assert.equal(inviteSummary.practiced, 3);
+  assert.equal(inviteSummary.breakthrough, 1);
+  assert.equal(inviteSummary.added, 0, '其他组历史建卡绝不能串入新组本轮小结新增数');
+  const sharedItem = inviteSummary.items.find((x) => x.materialId === 'tatoeba_1656230');
+  assert.equal(sharedItem.cardAddedHere, false);
+  assert.equal(sharedItem.statusText, '本来就听懂');
+
+  // 3. 反向验证：若在新组中为第一句新建一张卡，只有第一句计入本轮新增，共享句仍不串
+  const createdInvite = StudyCore.createReviewCard(st, {
+    materialId: 'tatoeba_3024516',
+    sceneId: 'sc_tatoeba_3024516',
+    clipId: 'clip_tatoeba_3024516',
+    targetText: '今週末は暇？',
+    prompt: '说话人在问什么时候有空？',
+    answer: '这周末有空吗',
+    audioType: 'real_human',
+    audioKind: 'real_human',
+  }, new Date('2026-12-27T09:05:00Z'));
+  assert.equal(createdInvite.ok, true);
+  st = createdInvite.state;
+  activeCardSet.add(createdInvite.card.cardId);
+  inviteRoundResults.tatoeba_3024516.cardAddedId = createdInvite.card.cardId;
+
+  const inviteSummary2 = StudyCore.computeGuidedRoundSummary(invite.materialIds, inviteRoundResults, activeCardSet);
+  assert.equal(inviteSummary2.added, 1);
+  assert.equal(inviteSummary2.items[0].cardAddedHere, true);
+  assert.equal(inviteSummary2.items[2].cardAddedHere, false);
+});
+
+console.log(`=== 完成：${passed}/14 组 v0.2/v0.3 核心验收测试通过 ===`);

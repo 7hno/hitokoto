@@ -1362,11 +1362,18 @@
   const CURATED_V02_EXAMPLES = Array.isArray(CURATED_INPUT) ? CURATED_INPUT : [];
 
   /**
-   * 关联 3 句引导组合（首批 〜てる 组 + 进阶 ちゃう / どきゃ 组）
+   * 关联 3 句引导组合（含入门 〜てる、约朋友见面实验组与进阶 ちゃう / どきゃ 组）
    */
   const GUIDED_SETS = Array.isArray(CURATED_INPUT && CURATED_INPUT.GUIDED_SETS)
     ? CURATED_INPUT.GUIDED_SETS
     : [];
+
+  /**
+   * 静态素材三维度标签显示名映射（scene / structure / interest）
+   */
+  const TAG_LABELS = CURATED_INPUT && CURATED_INPUT.TAG_LABELS && typeof CURATED_INPUT.TAG_LABELS === 'object'
+    ? CURATED_INPUT.TAG_LABELS
+    : { scene: {}, structure: {}, interest: {} };
 
   /**
    * 导出日语场景句卡或错题假名为 Anki UTF-8 BOM CSV
@@ -1468,6 +1475,7 @@
     JP_SCENES,
     CURATED_V02_EXAMPLES,
     GUIDED_SETS,
+    TAG_LABELS,
     AI_PACK_PROMPT,
     MISSING_KANA_AUDIO,
     resolveKanaAudio,

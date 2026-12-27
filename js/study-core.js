@@ -1345,6 +1345,175 @@
     };
   }
 
+  /**
+   * 从自由精听切回引导模式时的目标组与会话保留策略（纯函数）
+   * 解决同一句跨多个引导组（如 バス停で待ってるよ。）时，按数组顺序命中首个匹配组冲掉原会话的问题：
+   * 1. 若已有引导会话所属组包含 curFreeId：
+   *    - 未结束且仍是同一句：原样保留原组、当前步骤与播放态（preserve）
+   *    - 未结束且为同组另一句：保留原组 setId、sessionId 与 results，切到该句（switch_in_set）
+   *    - 已到小结页：优先回到原组开新会话（start_matched），不跳去其他组
+   * 2. 若 curFreeId 不在原组内，但在其他引导组内：切到首个匹配组（start_matched）
+   * 3. 其余情况（非引导句或空值）：回到现有会话（fallback_existing）
+   */
+  function resolveGuidedReturnTarget(guidedSets, prevGs, curFreeId) {
+    const sets = Array.isArray(guidedSets) ? guidedSets : [];
+    const freeId = String(curFreeId || '').trim();
+    const prevSet = prevGs && prevGs.setId ? sets.find((s) => s && s.id === prevGs.setId) || null : null;
+    const prevActive = !!(prevGs && prevSet && prevGs.inProgress && prevGs.step !== 'summary');
+
+    if (freeId && prevSet && Array.isArray(prevSet.materialIds)) {
+      const idxInPrev = prevSet.materialIds.indexOf(freeId);
+      if (idxInPrev >= 0) {
+        if (prevActive && prevGs.materialId === freeId) {
+          return {
+            action: 'preserve',
+            setId: prevSet.id,
+            index: idxInPrev,
+            reason: 'same_active_sentence',
+          };
+        }
+        if (prevActive) {
+          return {
+            action: 'switch_in_set',
+            setId: prevSet.id,
+            index: idxInPrev,
+            reason: 'same_active_set',
+          };
+        }
+        return {
+          action: 'start_matched',
+          setId: prevSet.id,
+          index: idxInPrev,
+          reason: 'same_previous_set',
+        };
+      }
+    }
+
+    if (freeId) {
+      for (const s of sets) {
+        if (!s || !Array.isArray(s.materialIds)) continue;
+        const idx = s.materialIds.indexOf(freeId);
+        if (idx >= 0) {
+          return {
+            action: 'start_matched',
+            setId: s.id,
+            index: idx,
+            reason: 'first_matched_set',
+          };
+        }
+      }
+    }
+
+    return {
+      action: 'fallback_existing',
+      setId: prevSet ? prevSet.id : (sets[0] ? sets[0].id : ''),
+      index: prevGs && Number.isFinite(prevGs.index) ? prevGs.index : 0,
+      reason: 'no_guided_match',
+    };
+  }
+
+  /**
+   * 按配置顺序循环选择下一组（A -> B -> C -> A），确保每个引导组都能自然到达
+   */
+  function getNextGuidedSet(guidedSets, currentSetId) {
+    const sets = Array.isArray(guidedSets) ? guidedSets.filter(Boolean) : [];
+    if (sets.length === 0) return null;
+    const idx = sets.findIndex((s) => s.id === currentSetId);
+    if (idx < 0) return sets[0];
+    return sets[(idx + 1) % sets.length];
+  }
+
+  /**
+   * 从自由精听切回引导模式时的完整会话恢复与盲听资格校验（纯函数）
+   * - 同句返回时保留 setId / sessionId / materialId / index / step / firstRating / listenPlayed / results / cardAddedId / cardAddedTarget
+   * - 若切换期间在自由精听展示过原文、译文或提示（exposedHintDuringFree = true），
+   *   则必须使 relistenPlayedClean 失效（置 false）并标 usedHint = true，防止绕过撤提示后的独立播放门槛
+   */
+  function applyGuidedReturnTransition(guidedSets, prevGs, curFreeId, opts) {
+    const o = opts || {};
+    const decision = resolveGuidedReturnTarget(guidedSets, prevGs, curFreeId);
+    if (decision.action === 'preserve' && prevGs) {
+      const nextSession = JSON.parse(JSON.stringify(prevGs));
+      nextSession.inProgress = true;
+      let relistenInvalidated = false;
+      if (o.exposedHintDuringFree) {
+        if (nextSession.relistenPlayedClean || nextSession.step === 'relisten') {
+          nextSession.relistenPlayedClean = false;
+          nextSession.usedHint = true;
+          relistenInvalidated = true;
+        }
+      }
+      return {
+        action: 'preserve',
+        setId: decision.setId,
+        index: decision.index,
+        reason: decision.reason,
+        session: nextSession,
+        relistenInvalidated,
+      };
+    }
+    return {
+      action: decision.action,
+      setId: decision.setId,
+      index: decision.index,
+      reason: decision.reason,
+      session: null,
+      relistenInvalidated: false,
+    };
+  }
+
+  /**
+   * 口头题尝试记录转移（纯函数，独立于听力统计与 FSRS）：
+   * - 跳过（skipped）不增加尝试次数 count，仅记录本轮跳过标记
+   * - 有效自评（spoken / with_ref / not_yet）同一轮次内改选不重复累加，新轮次才 +1
+   */
+  function applyOralAttemptRecord(prevRecord, payload) {
+    const p = payload || {};
+    const status = String(p.status || '');
+    const setId = String(p.setId || (prevRecord && prevRecord.setId) || '');
+    const sessionId = String(p.sessionId || '');
+    const nowIso = String(p.updatedAt || new Date().toISOString());
+    const prevCount = prevRecord && Number.isFinite(Number(prevRecord.count))
+      ? Math.max(0, Math.trunc(Number(prevRecord.count)))
+      : 0;
+
+    if (status === 'skipped') {
+      return {
+        status: prevRecord && ['spoken', 'with_ref', 'not_yet'].includes(prevRecord.status)
+          ? prevRecord.status
+          : 'skipped',
+        setId,
+        sessionId: prevRecord && prevRecord.sessionId ? String(prevRecord.sessionId) : '',
+        lastSkippedSessionId: sessionId,
+        updatedAt: nowIso,
+        count: prevCount,
+      };
+    }
+
+    if (!['spoken', 'with_ref', 'not_yet'].includes(status)) {
+      return prevRecord ? Object.assign({}, prevRecord) : null;
+    }
+
+    const sameRoundRated = !!(
+      prevRecord
+      && prevRecord.sessionId
+      && sessionId
+      && prevRecord.sessionId === sessionId
+      && ['spoken', 'with_ref', 'not_yet'].includes(prevRecord.status)
+    );
+
+    return {
+      status,
+      setId,
+      sessionId,
+      lastSkippedSessionId: prevRecord && prevRecord.lastSkippedSessionId === sessionId
+        ? ''
+        : String((prevRecord && prevRecord.lastSkippedSessionId) || ''),
+      updatedAt: nowIso,
+      count: sameRoundRated ? Math.max(1, prevCount) : (prevCount + 1),
+    };
+  }
+
   return {
     SCHEMA_VERSION,
     FSRS_LIB_VERSION,
@@ -1389,5 +1558,9 @@
     applyGuidedOutcomeTransition,
     resolveGuidedSentenceOutcome,
     computeGuidedRoundSummary,
+    resolveGuidedReturnTarget,
+    getNextGuidedSet,
+    applyGuidedReturnTransition,
+    applyOralAttemptRecord,
   };
 });

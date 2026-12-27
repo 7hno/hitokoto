@@ -58,6 +58,11 @@
     guidedPlaying: false,
     guidedPeekOpen: false,
     guidedAudioError: null, // { materialId, message, httpStatus }
+    guidedOralUi: {}, // { [sessionId:taskId]: { revealLevel: 0|1|2, skipped: boolean } }
+    guidedSummaryReplayOpen: {}, // { [sessionId]: boolean }
+    freeExposedHint: false, // 从引导切去自由精听期间是否展示过原文/译文/提示
+    kanaSpeakingHira: '',
+    kanaFallbackStatus: '',
     cardSubmitting: false,
     postCardBanner: null, // { cardId, targetText }
     labLoadedSourceId: '',
@@ -232,6 +237,35 @@
         }
       : null;
 
+    const rawCompleted = raw.completedGuidedSets && typeof raw.completedGuidedSets === 'object' ? raw.completedGuidedSets : {};
+    const completedGuidedSets = {};
+    Object.keys(rawCompleted).forEach((k) => {
+      const entry = rawCompleted[k];
+      if (!k || !entry || typeof entry !== 'object') return;
+      completedGuidedSets[String(k)] = {
+        completedAt: String(entry.completedAt || ''),
+        count: Math.max(1, Math.trunc(Number(entry.count) || 1)),
+      };
+    });
+
+    const rawOral = raw.oralAttempts && typeof raw.oralAttempts === 'object' ? raw.oralAttempts : {};
+    const oralAttempts = {};
+    const validOralStatuses = ['spoken', 'with_ref', 'not_yet', 'skipped'];
+    Object.keys(rawOral).forEach((k) => {
+      const entry = rawOral[k];
+      if (!k || !entry || typeof entry !== 'object') return;
+      const status = validOralStatuses.includes(entry.status) ? entry.status : '';
+      if (!status) return;
+      oralAttempts[String(k)] = {
+        status,
+        setId: String(entry.setId || ''),
+        sessionId: String(entry.sessionId || ''),
+        lastSkippedSessionId: String(entry.lastSkippedSessionId || ''),
+        updatedAt: String(entry.updatedAt || ''),
+        count: Math.max(0, Math.trunc(Number(entry.count) || 0)),
+      };
+    });
+
     return {
       preset: raw.preset === 'experienced' ? 'experienced' : 'beginner',
       dailyNewLimit: Number.isFinite(Number(raw.dailyNewLimit))
@@ -243,6 +277,8 @@
       guidedSession,
       freeStudyState,
       dailyProgress,
+      completedGuidedSets,
+      oralAttempts,
     };
   }
 
@@ -368,9 +404,54 @@
     }
   }
 
+  function updateKanaFallbackFeedback(hira, mode, customMsg) {
+    st.kanaSpeakingHira = mode === 'playing' ? String(hira || '') : '';
+    if (mode === 'playing') {
+      st.kanaFallbackStatus = `正在用系统朗读「${hira}」…`;
+    } else if (mode === 'error') {
+      st.kanaFallbackStatus = customMsg || '暂时无法播放此读音，仍可查看假名组合';
+    } else {
+      st.kanaFallbackStatus = '';
+    }
+    if (el.kanaGridWrap) {
+      el.kanaGridWrap.querySelectorAll('.kana-cell.is-speaking').forEach((n) => n.classList.remove('is-speaking'));
+      if (st.kanaSpeakingHira) {
+        el.kanaGridWrap.querySelectorAll('.kana-cell').forEach((n) => {
+          if (n.dataset && n.dataset.kanaHira === st.kanaSpeakingHira) {
+            n.classList.add('is-speaking');
+          }
+        });
+      }
+      const statusNode = el.kanaGridWrap.querySelector('#kana-fallback-status');
+      if (statusNode) {
+        statusNode.textContent = st.kanaFallbackStatus;
+        statusNode.hidden = !st.kanaFallbackStatus;
+        statusNode.classList.toggle('is-error', mode === 'error');
+      }
+    }
+  }
+
+  function speakKanaWithFeedback(hira) {
+    if (!hira) return;
+    speakJp(hira, 0.85, {
+      onStateChange: (state) => {
+        if (state === 'playing') {
+          updateKanaFallbackFeedback(hira, 'playing');
+        } else if (st.kanaSpeakingHira === hira) {
+          updateKanaFallbackFeedback(hira, 'idle');
+        }
+      },
+      onUnavailable: () => {
+        const msg = '暂时无法播放此读音，仍可查看假名组合';
+        updateKanaFallbackFeedback(hira, 'error', msg);
+        toast(msg);
+      },
+    });
+  }
+
   /**
    * 五十音点读：优先按需播放本地真人 MP3（复用 activeAudioPlayer / stopLocalPlayer，绝不预加载 70 个到内存），
-   * 仅缺失的 23 个拗音或异常加载失败时降级走系统朗读 speakJp
+   * 仅缺失的 23 个拗音或异常加载失败时降级走系统朗读 speakJp（带播放态与无语音提示）
    */
   function playKanaAudio(cell) {
     if (!cell) return;
@@ -381,11 +462,12 @@
 
     if (!resolved.available || !resolved.url) {
       stopLocalPlayer();
-      speakJp(hira, 0.85);
+      speakKanaWithFeedback(hira);
       return;
     }
 
-    // 停掉可能仍在排队的系统 TTS，避免新旧声音重叠
+    // 停掉可能仍在排队的系统 TTS，避免新旧声音重叠，同时保持真人录音零打扰
+    updateKanaFallbackFeedback('', 'idle');
     try {
       if (window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
         window.speechSynthesis.cancel();
@@ -399,7 +481,7 @@
         activeAudioPlayer.pause();
         activeAudioPlayer.currentTime = 0;
         activeAudioPlayer.play().catch(() => {
-          if (seq === kanaPlaySeq) speakJp(hira, 0.85);
+          if (seq === kanaPlaySeq) speakKanaWithFeedback(hira);
         });
         return;
       } catch (_) {}
@@ -423,13 +505,13 @@
     a.onerror = () => {
       cleanupIfCurrent();
       if (seq === kanaPlaySeq && hira) {
-        speakJp(hira, 0.85);
+        speakKanaWithFeedback(hira);
       }
     };
     a.play().catch(() => {
       cleanupIfCurrent();
       if (seq === kanaPlaySeq && hira) {
-        speakJp(hira, 0.85);
+        speakKanaWithFeedback(hira);
       }
     });
   }
@@ -1540,6 +1622,36 @@
     saveV02Prefs();
   }
 
+  function markGuidedSetCompleted(setId) {
+    if (!setId) return;
+    if (!st.v02Prefs.completedGuidedSets || typeof st.v02Prefs.completedGuidedSets !== 'object') {
+      st.v02Prefs.completedGuidedSets = {};
+    }
+    const prev = st.v02Prefs.completedGuidedSets[setId];
+    st.v02Prefs.completedGuidedSets[setId] = {
+      completedAt: new Date().toISOString(),
+      count: (prev && Number(prev.count) ? Number(prev.count) : 0) + 1,
+    };
+  }
+
+  function recordOralAttempt(taskId, status, setId, sessionId) {
+    if (!taskId || !status) return;
+    if (!st.v02Prefs.oralAttempts || typeof st.v02Prefs.oralAttempts !== 'object') {
+      st.v02Prefs.oralAttempts = {};
+    }
+    const prev = st.v02Prefs.oralAttempts[taskId] || null;
+    const next = StudyCore.applyOralAttemptRecord(prev, {
+      status,
+      setId,
+      sessionId,
+      updatedAt: new Date().toISOString(),
+    });
+    if (next) {
+      st.v02Prefs.oralAttempts[taskId] = next;
+      saveV02Prefs();
+    }
+  }
+
   function moveGuidedToIndex(nextIndex) {
     const gs = ensureActiveGuidedSession();
     if (!gs) return;
@@ -1553,6 +1665,7 @@
       gs.step = 'summary';
       gs.inProgress = false;
       st.v02Prefs.onboarded = true;
+      markGuidedSetCompleted(gs.setId);
       persistGuidedSession();
       renderStudyView();
       return;
@@ -1604,6 +1717,7 @@
     if (o.markOnboarded !== false) st.v02Prefs.onboarded = true;
 
     if (nextMode === 'free' && prevMode === 'guided') {
+      st.freeExposedHint = false;
       const gs = st.v02Prefs.guidedSession;
       if (gs && gs.materialId) {
         st.studyLevel = 'all';
@@ -1612,29 +1726,29 @@
         persistFreeStudyState();
       }
     } else if (nextMode === 'guided') {
-      // 同一句支持从「自己精听」切入「带我学一句」
-      const curFreeId = st.studySelectedId;
-      let matchedSet = null;
-      let matchedIdx = -1;
-      if (curFreeId && prevMode === 'free') {
-        for (const s of getGuidedSets()) {
-          const i = (s.materialIds || []).indexOf(curFreeId);
-          if (i >= 0) {
-            matchedSet = s;
-            matchedIdx = i;
-            break;
-          }
+      // 同一句支持从「自己精听」切入「带我学一句」：跨组共享句保留原组与步骤，但若自由精听期间暴露过原文/译文，必须失效独立再听资格
+      const prevGs = st.v02Prefs.guidedSession;
+      const curFreeId = prevMode === 'free' ? st.studySelectedId : '';
+      const exposedHintDuringFree = prevMode === 'free' && !!st.freeExposedHint;
+      const decision = StudyCore.applyGuidedReturnTransition(getGuidedSets(), prevGs, curFreeId, {
+        exposedHintDuringFree,
+      });
+      st.freeExposedHint = false;
+
+      if (decision.action === 'preserve' && decision.session) {
+        st.v02Prefs.guidedSession = decision.session;
+        if (decision.relistenInvalidated) {
+          guidedPeekSeq += 1;
         }
-      }
-      if (matchedSet && matchedIdx >= 0) {
-        const prevGs = st.v02Prefs.guidedSession;
-        const canReuseActiveRound = !!(prevGs && prevGs.setId === matchedSet.id && prevGs.inProgress && prevGs.step !== 'summary');
+      } else if (decision.action === 'switch_in_set' && prevGs) {
         st.v02Prefs.guidedSession = createFreshGuidedSession(
-          matchedSet.id,
-          matchedIdx,
-          canReuseActiveRound ? prevGs.results : {},
-          canReuseActiveRound ? prevGs.sessionId : ''
+          decision.setId,
+          decision.index,
+          prevGs.results,
+          prevGs.sessionId
         );
+      } else if (decision.action === 'start_matched' && decision.setId) {
+        st.v02Prefs.guidedSession = createFreshGuidedSession(decision.setId, decision.index);
       } else {
         const gs = ensureActiveGuidedSession();
         if (gs && gs.step === 'summary') {
@@ -2012,11 +2126,17 @@
     // 渲染组合切换标签
     if (el.guidedSetTabs) {
       el.guidedSetTabs.textContent = '';
+      const completedMap = st.v02Prefs.completedGuidedSets || {};
       sets.forEach((s) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'study-level-pill' + (s.id === setObj.id ? ' is-active' : '');
+        const isDone = !!completedMap[s.id];
+        btn.className = 'study-level-pill' + (s.id === setObj.id ? ' is-active' : '') + (isDone ? ' is-completed' : '');
+        btn.dataset.setId = s.id;
         btn.textContent = s.shortTitle || s.title;
+        if (isDone) {
+          btn.title = `${s.shortTitle || s.title}（已走完过）`;
+        }
         btn.addEventListener('click', () => {
           if (s.id === gs.setId && gs.step !== 'summary') return;
           stopLocalPlayer();
@@ -2138,14 +2258,261 @@
       auxWrap.className = 'guided-summary-aux';
       auxWrap.append(grid, dailyStrip);
 
+      // 可选口头题卡（独立于听力统计与 FSRS，不接麦克风、不自动判分，两层参考分别展开，跳过不计入尝试次数）
+      let oralCardEl = null;
+      let oralIsActive = false;
+      if (setObj.oralTask && setObj.oralTask.id) {
+        const task = setObj.oralTask;
+        const uiKey = `${gs.sessionId}:${task.id}`;
+        const uiState = st.guidedOralUi[uiKey] || { revealLevel: 0, skipped: false };
+        const savedAttempt = st.v02Prefs.oralAttempts && st.v02Prefs.oralAttempts[task.id]
+          ? st.v02Prefs.oralAttempts[task.id]
+          : null;
+        const roundRated = savedAttempt
+          && savedAttempt.sessionId === gs.sessionId
+          && ['spoken', 'with_ref', 'not_yet'].includes(savedAttempt.status)
+          ? savedAttempt
+          : null;
+        const isSkipped = uiState.skipped || !!(
+          savedAttempt
+          && savedAttempt.lastSkippedSessionId === gs.sessionId
+          && !roundRated
+        );
+        const revealLevel = Math.max(0, Math.min(2, Number(uiState.revealLevel) || 0));
+        oralIsActive = !isSkipped;
+
+        oralCardEl = document.createElement('section');
+        oralCardEl.id = 'guided-oral-card';
+        oralCardEl.className = 'guided-oral-card' + (isSkipped ? ' is-skipped' : '');
+        oralCardEl.setAttribute('aria-label', '换你来说一句');
+
+        if (isSkipped) {
+          const skipBar = document.createElement('div');
+          skipBar.className = 'guided-oral-skip-bar';
+          const skipTxt = document.createElement('span');
+          skipTxt.className = 'guided-oral-skip-text';
+          skipTxt.textContent = '已跳过本次「换你来说一句」（不计入尝试次数）';
+          const restoreBtn = document.createElement('button');
+          restoreBtn.id = 'btn-oral-restore';
+          restoreBtn.type = 'button';
+          restoreBtn.className = 'home-link-btn';
+          restoreBtn.textContent = '再试试';
+          restoreBtn.addEventListener('click', () => {
+            st.guidedOralUi[uiKey] = { revealLevel: 0, skipped: false };
+            st.guidedSummaryReplayOpen[gs.sessionId] = false;
+            if (st.v02Prefs.oralAttempts && st.v02Prefs.oralAttempts[task.id] && st.v02Prefs.oralAttempts[task.id].lastSkippedSessionId === gs.sessionId) {
+              st.v02Prefs.oralAttempts[task.id].lastSkippedSessionId = '';
+              saveV02Prefs();
+            }
+            renderGuidedStage();
+          });
+          skipBar.append(skipTxt, restoreBtn);
+          oralCardEl.appendChild(skipBar);
+        } else {
+          const oralHead = document.createElement('div');
+          oralHead.className = 'guided-oral-head';
+          const oralTitleWrap = document.createElement('div');
+          oralTitleWrap.className = 'guided-oral-title-wrap';
+          const oralTitle = document.createElement('h3');
+          oralTitle.className = 'guided-oral-title';
+          oralTitle.textContent = task.title || '换你来说一句';
+          const oralOpt = document.createElement('span');
+          oralOpt.className = 'guided-oral-opt';
+          oralOpt.textContent = '可选';
+          oralTitleWrap.append(oralTitle, oralOpt);
+
+          const skipBtn = document.createElement('button');
+          skipBtn.id = 'btn-oral-skip';
+          skipBtn.type = 'button';
+          skipBtn.className = 'home-link-btn';
+          skipBtn.textContent = '跳过';
+          skipBtn.addEventListener('click', () => {
+            st.guidedOralUi[uiKey] = { revealLevel: 0, skipped: true };
+            st.guidedSummaryReplayOpen[gs.sessionId] = true;
+            recordOralAttempt(task.id, 'skipped', setObj.id, gs.sessionId);
+            renderGuidedStage();
+          });
+          oralHead.append(oralTitleWrap, skipBtn);
+
+          const promptEl = document.createElement('p');
+          promptEl.className = 'guided-oral-prompt';
+          promptEl.textContent = task.prompt;
+
+          const hintEl = document.createElement('p');
+          hintEl.className = 'guided-oral-hint';
+          hintEl.textContent = task.hint || '先不看参考，试着自己开口说一句；其他自然表达也可以。';
+
+          oralCardEl.append(oralHead, promptEl, hintEl);
+
+          if (revealLevel === 0) {
+            const revealRow = document.createElement('div');
+            revealRow.className = 'guided-oral-actions';
+            const revealBtn = document.createElement('button');
+            revealBtn.id = 'btn-oral-reveal';
+            revealBtn.type = 'button';
+            revealBtn.className = 'home-outline-btn';
+            revealBtn.textContent = '展开参考说法';
+            revealBtn.addEventListener('click', () => {
+              st.guidedOralUi[uiKey] = { revealLevel: 1, skipped: false };
+              renderGuidedStage();
+            });
+            revealRow.appendChild(revealBtn);
+            oralCardEl.appendChild(revealRow);
+          } else {
+            const refBox = document.createElement('div');
+            refBox.className = 'guided-oral-refs';
+
+            if (task.primaryRef) {
+              const pRow = document.createElement('div');
+              pRow.className = 'guided-oral-ref-item is-primary';
+              const pMain = document.createElement('div');
+              pMain.className = 'guided-oral-ref-main';
+              const pJp = document.createElement('span');
+              pJp.className = 'guided-oral-ref-jp';
+              pJp.setAttribute('lang', 'ja');
+              pJp.textContent = task.primaryRef.jp;
+              const pKana = document.createElement('span');
+              pKana.className = 'guided-oral-ref-kana';
+              pKana.setAttribute('lang', 'ja');
+              pKana.textContent = task.primaryRef.kana || '';
+              pMain.append(pJp, pKana);
+              const pNote = document.createElement('div');
+              pNote.className = 'guided-oral-ref-note';
+              pNote.textContent = task.primaryRef.note || '';
+              pRow.append(pMain, pNote);
+              refBox.appendChild(pRow);
+            }
+
+            if (task.secondaryRef) {
+              if (revealLevel < 2) {
+                const moreRow = document.createElement('div');
+                moreRow.className = 'guided-oral-more-row';
+                const moreBtn = document.createElement('button');
+                moreBtn.id = 'btn-oral-reveal-more';
+                moreBtn.type = 'button';
+                moreBtn.className = 'home-link-btn guided-oral-more-btn';
+                moreBtn.textContent = '再看另一种稍微委婉的说法';
+                moreBtn.addEventListener('click', () => {
+                  st.guidedOralUi[uiKey] = { revealLevel: 2, skipped: false };
+                  renderGuidedStage();
+                });
+                moreRow.appendChild(moreBtn);
+                refBox.appendChild(moreRow);
+              } else {
+                const sRow = document.createElement('div');
+                sRow.className = 'guided-oral-ref-item is-secondary';
+                const sMain = document.createElement('div');
+                sMain.className = 'guided-oral-ref-main';
+                const sJp = document.createElement('span');
+                sJp.className = 'guided-oral-ref-jp';
+                sJp.setAttribute('lang', 'ja');
+                sJp.textContent = task.secondaryRef.jp;
+                const sKana = document.createElement('span');
+                sKana.className = 'guided-oral-ref-kana';
+                sKana.setAttribute('lang', 'ja');
+                sKana.textContent = task.secondaryRef.kana || '';
+                sMain.append(sJp, sKana);
+                const sNote = document.createElement('div');
+                sNote.className = 'guided-oral-ref-note';
+                sNote.textContent = task.secondaryRef.note || '';
+                sRow.append(sMain, sNote);
+                refBox.appendChild(sRow);
+              }
+            }
+
+            oralCardEl.appendChild(refBox);
+          }
+
+          // 自评三选项（独立说出来了 / 看过提示才会 / 暂时说不出），展开参考后呈现，或者已自评时常显
+          if (revealLevel > 0 || roundRated) {
+            const rateRow = document.createElement('div');
+            rateRow.className = 'guided-oral-rate-row';
+            const currentStatus = roundRated ? roundRated.status : '';
+            [
+              { key: 'spoken', label: '独立说出来了' },
+              { key: 'with_ref', label: '看过提示才会' },
+              { key: 'not_yet', label: '暂时说不出' },
+            ].forEach((opt) => {
+              const rBtn = document.createElement('button');
+              rBtn.type = 'button';
+              rBtn.className = 'guided-oral-rate-btn' + (currentStatus === opt.key ? ' is-selected' : '');
+              rBtn.dataset.oralStatus = opt.key;
+              rBtn.textContent = opt.label;
+              rBtn.addEventListener('click', () => {
+                st.guidedOralUi[uiKey] = { revealLevel: Math.max(1, revealLevel), skipped: false };
+                recordOralAttempt(task.id, opt.key, setObj.id, gs.sessionId);
+                renderGuidedStage();
+              });
+              rateRow.appendChild(rBtn);
+            });
+            oralCardEl.appendChild(rateRow);
+
+            const footRow = document.createElement('div');
+            footRow.className = 'guided-oral-foot';
+            const statusHint = document.createElement('span');
+            statusHint.className = 'guided-oral-status';
+            if (currentStatus === 'spoken') {
+              statusHint.textContent = '已记下：独立说出来了（单独记录，不影响听力统计与复习排期）';
+            } else if (currentStatus === 'with_ref') {
+              statusHint.textContent = '已记下：看过提示才会（单独记录，不影响听力统计与复习排期）';
+            } else if (currentStatus === 'not_yet') {
+              statusHint.textContent = '已记下：暂时说不出，明天换个情景再开口试试';
+            } else {
+              statusHint.textContent = '其他自然、意思对的说法同样算说出来了。';
+            }
+            const hideBtn = document.createElement('button');
+            hideBtn.id = 'btn-oral-hide';
+            hideBtn.type = 'button';
+            hideBtn.className = 'home-link-btn';
+            hideBtn.textContent = '收起参考';
+            hideBtn.addEventListener('click', () => {
+              st.guidedOralUi[uiKey] = { revealLevel: 0, skipped: false };
+              renderGuidedStage();
+            });
+            footRow.append(statusHint, hideBtn);
+            oralCardEl.appendChild(footRow);
+          }
+        }
+      }
+
+      // 进入口头题时临时收起本组 3 句原文回顾，保留「回看刚才的句子」入口防照原文拼答案
+      const replayExpanded = oralIsActive ? !!st.guidedSummaryReplayOpen[gs.sessionId] : true;
+      const replaySection = document.createElement('div');
+      replaySection.className = 'guided-replay-section';
+      if (oralIsActive) {
+        const toggleRow = document.createElement('div');
+        toggleRow.className = 'guided-replay-toggle-row';
+        const toggleHint = document.createElement('span');
+        toggleHint.className = 'guided-replay-toggle-hint';
+        toggleHint.textContent = replayExpanded
+          ? `本组 ${total} 句原句与理解变化`
+          : `为方便独立开口，已临时收起刚才的 ${total} 句原文`;
+        const toggleBtn = document.createElement('button');
+        toggleBtn.id = 'btn-summary-toggle-replay';
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'home-link-btn';
+        toggleBtn.textContent = replayExpanded ? '收起句子' : '回看刚才的句子';
+        toggleBtn.addEventListener('click', () => {
+          st.guidedSummaryReplayOpen[gs.sessionId] = !replayExpanded;
+          renderGuidedStage();
+        });
+        toggleRow.append(toggleHint, toggleBtn);
+        replaySection.appendChild(toggleRow);
+        replayList.hidden = !replayExpanded;
+        replaySection.appendChild(replayList);
+      } else {
+        replaySection.append(replayTitle, replayList);
+      }
+
       const note = document.createElement('p');
       note.className = 'guided-sub-copy';
       note.textContent = '即时听懂只反映刚学完时的听辨变化，隔天能否独立想起仍交给盲听复习检验。';
 
       const primaryRow = document.createElement('div');
       primaryRow.className = 'guided-actions-primary';
-      const nextSet = sets.find((s) => s.id !== setObj.id) || setObj;
+      const nextSet = StudyCore.getNextGuidedSet(sets, setObj.id) || setObj;
       const nextSetBtn = document.createElement('button');
+      nextSetBtn.id = 'btn-guided-next-set';
       nextSetBtn.type = 'button';
       nextSetBtn.className = 'home-primary-btn';
       nextSetBtn.textContent = nextSet.id !== setObj.id
@@ -2184,7 +2551,11 @@
       homeBtn.addEventListener('click', exitGuidedToHome);
       secRow.append(freeBtn, homeBtn);
 
-      el.guidedCard.append(head, ruleLead, replayTitle, replayList, auxWrap, note, primaryRow, secRow);
+      if (oralCardEl) {
+        el.guidedCard.append(head, ruleLead, oralCardEl, replaySection, auxWrap, note, primaryRow, secRow);
+      } else {
+        el.guidedCard.append(head, ruleLead, replaySection, auxWrap, note, primaryRow, secRow);
+      }
       return;
     }
 
@@ -3016,6 +3387,9 @@
     if (el.studySourceLink) el.studySourceLink.hidden = true;
 
     const maskOn = st.studyBlind && !st.studyBlindRevealed;
+    if (!maskOn) {
+      st.freeExposedHint = true;
+    }
     el.btnStudyToggleBlind.textContent = st.studyBlind ? '取消盲听遮罩' : '盲听遮罩';
     el.studyJaSentence.hidden = maskOn;
     el.btnStudyRevealJa.hidden = !maskOn;
@@ -4867,6 +5241,24 @@
     const cols = st.kanaGroup === 'yoon' ? 3 : 5;
 
     el.kanaGridWrap.textContent = '';
+
+    // 仅在拗音页且仍存在缺失真人录音的拗音时，展示一行低视觉权重说明；补齐清空后自动隐藏
+    const missingYoonCount = JP && JP.MISSING_KANA_AUDIO ? JP.MISSING_KANA_AUDIO.size : 0;
+    if (st.kanaGroup === 'yoon' && missingYoonCount > 0) {
+      const noticeRow = document.createElement('div');
+      noticeRow.id = 'kana-fallback-notice';
+      noticeRow.className = 'kana-fallback-notice';
+      const noticeText = document.createElement('span');
+      noticeText.textContent = '部分拗音暂用系统朗读';
+      const statusText = document.createElement('span');
+      statusText.id = 'kana-fallback-status';
+      statusText.className = 'kana-fallback-status';
+      statusText.textContent = st.kanaFallbackStatus || '';
+      statusText.hidden = !st.kanaFallbackStatus;
+      noticeRow.append(noticeText, statusText);
+      el.kanaGridWrap.appendChild(noticeRow);
+    }
+
     const table = document.createElement('div');
     table.className = 'kana-table';
 
@@ -4890,8 +5282,10 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'kana-cell';
+        btn.dataset.kanaHira = cell.hira;
         const miss = st.kanaMissMap[cell.hira] || 0;
         if (miss > 0) btn.classList.add('has-miss');
+        if (st.kanaSpeakingHira === cell.hira) btn.classList.add('is-speaking');
 
         const mainGlyph = document.createElement('span');
         mainGlyph.className = 'kana-glyph';

@@ -2428,7 +2428,113 @@
     },
   ];
 
-  // 关联 3 句引导组合（首批面向新手首测 〜てる 状态与进行；第二批面向进阶口语缩约 ちゃう / どきゃ）
+  // 静态素材三维度标签显示名映射（仅用于索引与标注，教学顺序由 GUIDED_SETS 显式决定，绝不按标签自动推导）
+  CURATED_SENTENCES.TAG_LABELS = {
+    scene: {
+      invite_meetup: '约朋友见面',
+      daily_status: '日常状态',
+      travel_errands: '出门日常',
+      daily_chat: '日常聊天',
+      hobby_media: '兴趣话题',
+      apology_late: '迟到与道歉',
+      care_advice: '关心与建议',
+      regret_feeling: '感受与遗憾',
+      work_study: '学习与职场',
+      complex_thought: '条件与观点',
+    },
+    structure: {
+      hima_question: '〜は暇？',
+      volitional_ka: '〜おうか',
+      teru_state: '〜てる / 〜てます',
+      chau_contraction: '〜ちゃう / 〜ちゃった',
+      toku_contraction: '〜とく / 〜どきゃ',
+      ta_koto_ga_aru: '〜たことがある',
+      ba_hodo: '〜ば〜ほど',
+      noni_contrast: '〜のに',
+      conditional_tara_nara: '〜たら / 〜なら',
+      nakute_ii: '〜なくていい',
+      you_ni: '〜ように',
+      hou_ga_ii: '〜方がいい',
+      de_location: '地点 + で',
+      politeness_request: '礼貌表达',
+    },
+    interest: {
+      music: '音乐',
+      movie: '电影',
+      pets: '宠物',
+      food_cafe: '美食咖啡',
+      books: '阅读',
+      fitness: '运动',
+      fashion: '穿搭',
+    },
+  };
+
+  // 按 materialId 附加可选静态标签（兴趣仅标确有依据的主题，其余维度允许空数组）
+  const SENTENCE_TAG_MAP = {
+    tatoeba_3845893: { scene: ['travel_errands'], structure: ['politeness_request'], interest: [] },
+    tatoeba_3549611: { scene: ['travel_errands'], structure: [], interest: [] },
+    tatoeba_3623504: { scene: ['invite_meetup'], structure: [], interest: [] },
+    tatoeba_3978901: { scene: ['invite_meetup'], structure: ['volitional_ka', 'de_location'], interest: [] },
+    tatoeba_3565442: { scene: ['daily_status', 'travel_errands'], structure: ['teru_state'], interest: [] },
+    tatoeba_886077: { scene: ['daily_chat'], structure: [], interest: [] },
+    tatoeba_1656230: { scene: ['invite_meetup', 'daily_status'], structure: ['teru_state', 'de_location'], interest: [] },
+    tatoeba_4517157: { scene: ['invite_meetup'], structure: [], interest: [] },
+    tatoeba_3699925: { scene: ['invite_meetup', 'apology_late'], structure: [], interest: [] },
+    tatoeba_3169535: { scene: ['apology_late', 'daily_chat'], structure: ['chau_contraction'], interest: [] },
+    tatoeba_3169741: { scene: ['regret_feeling'], structure: ['chau_contraction', 'noni_contrast'], interest: ['books'] },
+    tatoeba_3714591: { scene: ['care_advice'], structure: ['conditional_tara_nara'], interest: [] },
+    tatoeba_3523976: { scene: ['invite_meetup', 'complex_thought'], structure: ['conditional_tara_nara'], interest: [] },
+    tatoeba_2960834: { scene: ['invite_meetup'], structure: [], interest: [] },
+    tatoeba_3562101: { scene: ['hobby_media'], structure: ['ta_koto_ga_aru'], interest: ['music'] },
+    tatoeba_201726: { scene: ['travel_errands'], structure: [], interest: [] },
+    tatoeba_224884: { scene: ['travel_errands'], structure: ['politeness_request'], interest: ['food_cafe'] },
+    tatoeba_171591: { scene: ['daily_chat'], structure: [], interest: [] },
+    tatoeba_2562842: { scene: ['daily_status', 'daily_chat'], structure: ['teru_state'], interest: [] },
+    tatoeba_4751207: { scene: ['work_study', 'daily_chat'], structure: [], interest: [] },
+    tatoeba_3643242: { scene: ['hobby_media'], structure: [], interest: ['pets'] },
+    tatoeba_4265918: { scene: ['hobby_media', 'invite_meetup'], structure: [], interest: ['movie'] },
+    tatoeba_2499122: { scene: ['hobby_media'], structure: ['politeness_request'], interest: ['music'] },
+    tatoeba_398975: { scene: ['travel_errands'], structure: ['politeness_request'], interest: [] },
+    tatoeba_4769900: { scene: ['travel_errands'], structure: [], interest: [] },
+    tatoeba_3024516: { scene: ['invite_meetup'], structure: ['hima_question'], interest: [] },
+    tatoeba_81557: { scene: ['daily_chat'], structure: [], interest: [] },
+    tatoeba_3454112: { scene: ['hobby_media'], structure: [], interest: ['movie'] },
+    tatoeba_3836789: { scene: ['regret_feeling', 'daily_chat'], structure: [], interest: [] },
+    tatoeba_3635215: { scene: ['daily_chat'], structure: [], interest: ['food_cafe'] },
+    tatoeba_3698231: { scene: ['daily_chat', 'regret_feeling'], structure: [], interest: ['fitness'] },
+    tatoeba_2309936: { scene: ['daily_chat', 'work_study'], structure: [], interest: [] },
+    tatoeba_2456854: { scene: ['care_advice'], structure: [], interest: [] },
+    tatoeba_3615494: { scene: ['care_advice', 'work_study'], structure: [], interest: [] },
+    tatoeba_3596349: { scene: ['apology_late', 'work_study'], structure: ['politeness_request'], interest: [] },
+    tatoeba_2992030: { scene: ['work_study'], structure: [], interest: [] },
+    tatoeba_2993260: { scene: ['care_advice'], structure: ['you_ni'], interest: [] },
+    tatoeba_126656: { scene: ['apology_late', 'work_study'], structure: ['politeness_request'], interest: [] },
+    tatoeba_3023122: { scene: ['daily_status', 'daily_chat'], structure: ['teru_state'], interest: ['food_cafe'] },
+    tatoeba_3715087: { scene: ['daily_chat'], structure: [], interest: ['fashion'] },
+    tatoeba_3616403: { scene: ['care_advice'], structure: ['hou_ga_ii'], interest: [] },
+    tatoeba_4272099: { scene: ['work_study'], structure: ['politeness_request'], interest: [] },
+    tatoeba_3782782: { scene: ['care_advice'], structure: ['nakute_ii'], interest: [] },
+    tatoeba_4715763: { scene: ['regret_feeling'], structure: ['conditional_tara_nara', 'noni_contrast'], interest: [] },
+    tatoeba_3652135: { scene: ['work_study'], structure: ['politeness_request'], interest: [] },
+    tatoeba_3839688: { scene: ['complex_thought'], structure: ['conditional_tara_nara'], interest: [] },
+    tatoeba_2948351: { scene: ['complex_thought'], structure: ['conditional_tara_nara'], interest: [] },
+    tatoeba_3569901: { scene: ['regret_feeling'], structure: ['toku_contraction'], interest: [] },
+    tatoeba_2237946: { scene: ['daily_chat', 'complex_thought'], structure: [], interest: [] },
+    tatoeba_78697: { scene: ['work_study', 'complex_thought'], structure: ['politeness_request'], interest: [] },
+    v02_ex_01: { scene: ['hobby_media'], structure: ['ba_hodo'], interest: ['music'] },
+    v02_ex_02: { scene: ['daily_chat'], structure: ['toku_contraction'], interest: [] },
+  };
+
+  CURATED_SENTENCES.forEach((item) => {
+    const raw = SENTENCE_TAG_MAP[item.materialId];
+    item.tags = {
+      scene: raw && Array.isArray(raw.scene) ? raw.scene.slice() : [],
+      structure: raw && Array.isArray(raw.structure) ? raw.structure.slice() : [],
+      interest: raw && Array.isArray(raw.interest) ? raw.interest.slice() : [],
+    };
+  });
+
+  // 关联 3 句引导组合（教学顺序仅由 GUIDED_SETS 显式编排，不按标签自动推导）
   CURATED_SENTENCES.GUIDED_SETS = [
     {
       id: 'guided_teru_3',
@@ -2447,6 +2553,41 @@
         tatoeba_3565442: '先听清「開いてます（正开着）」表示当前保持的状态，下一句换到更随意的「〜てる」。',
         tatoeba_1656230: '这句把「待っています」口语省音成了「待ってる」，留心下一句的短问句里同样的「〜てる」。',
         tatoeba_2562842: '和前两句一样，「降ってる」是「降っている」省い，三句连起来就能稳稳听出「正在/处于某状态」。',
+      },
+    },
+    {
+      id: 'guided_invite_3',
+      title: '约朋友见面：问有空 / 定地点 / 告知在等',
+      shortTitle: '约朋友见面',
+      groupTheme: '同组 3 句是约朋友见面时的三个独立场景片段：先试探有没有空、再商量在哪儿见、最后告知对方自己在等。',
+      level: 'beginner',
+      description: '三句日常约见短句各自抓一个实用核心：先试探对方有没有空、再商量见面地点，最后告知自己已经在等。',
+      materialIds: ['tatoeba_3024516', 'tatoeba_3978901', 'tatoeba_1656230'],
+      focusChunkIds: {
+        tatoeba_3024516: 'ck_3024516_hima',
+        tatoeba_3978901: 'ck_3978901_aou',
+        tatoeba_1656230: 'ck_1656230_matteru',
+      },
+      stepBridges: {
+        tatoeba_3024516: '先听清「今週末は暇？」，只要把前面的时间词换成明天或下周，照样能问对方有没有空。',
+        tatoeba_3978901: '约好时间后商量见面地点，抓住「どこで会おうか？」是在问“在哪儿碰面”，下一句听见面当天告诉对方自己在等。',
+        tatoeba_1656230: '这一句只要先听出地点「バス停で」和动作「待ってるよ（在等你）」即可，不必急着拆缩略规则。',
+      },
+      oralTask: {
+        id: 'oral_invite_tomorrow_free',
+        title: '换你来说一句',
+        prompt: '周末改到明天，你怎么问朋友有没有空？',
+        hint: '先不看参考，试着自己开口说一句；其他自然表达也可以。',
+        primaryRef: {
+          jp: '明日、暇？',
+          kana: 'あした、ひま？',
+          note: '简洁自然的朋友间问法',
+        },
+        secondaryRef: {
+          jp: '明日、予定ある？',
+          kana: 'あした、よていある？',
+          note: '通过询问对方是否已有安排，稍微委婉一些',
+        },
       },
     },
     {
