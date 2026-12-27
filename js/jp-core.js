@@ -1380,6 +1380,49 @@
     return '\uFEFF' + rows.join('\r\n');
   }
 
+  /**
+   * 对浏览器 SpeechSynthesis 日语语音列表按离线可靠度排序：
+   * 1. 本机离线语音（localService === true）绝对优先（Kyoko / Otoya / Haruka / Ayumi / Ichiro 等）
+   * 2. 非 Google 的在线语音其次（如 Edge 微软神经语音 Nanami / Keita，国内可直连）
+   * 3. Google 在线语音垫底（易受网络影响超时）
+   * 4. 本次会话已失败过的语音自动沉底避坑
+   */
+  function getVoiceStableKey(v) {
+    if (!v) return '';
+    return String(v.voiceURI || `${v.name || ''}|${v.lang || ''}`);
+  }
+
+  function rankJaVoices(voices, failedVoiceKeys) {
+    const list = Array.isArray(voices) ? voices : [];
+    const failed = failedVoiceKeys instanceof Set ? failedVoiceKeys : new Set();
+    const jaList = list.filter((v) => {
+      if (!v) return false;
+      const lang = String(v.lang || '').toLowerCase();
+      const name = String(v.name || '');
+      return lang.startsWith('ja') || /日本語|japanese/i.test(name);
+    });
+    const score = (v) => {
+      const name = String(v.name || '');
+      const key = getVoiceStableKey(v);
+      let s = 0;
+      if (v.localService === true) {
+        s += 100;
+        if (/kyoko|otoya|hattori|o-ren/i.test(name)) s += 30;
+        else if (/haruka|ayumi|ichiro|sayaka/i.test(name)) s += 25;
+        else s += 10;
+      } else if (/google/i.test(name)) {
+        s += 5;
+      } else {
+        s += 45;
+        if (/nanami|keita|shiori|daichi|mayu|naoki|aoi/i.test(name)) s += 15;
+      }
+      if (v.default) s += 2;
+      if (failed.has(key)) s -= 200;
+      return s;
+    };
+    return jaList.slice().sort((a, b) => score(b) - score(a));
+  }
+
   return {
     KANA_SEION_ROWS,
     KANA_DAKUON_ROWS,
@@ -1390,6 +1433,8 @@
     CURATED_V02_EXAMPLES,
     GUIDED_SETS,
     AI_PACK_PROMPT,
+    getVoiceStableKey,
+    rankJaVoices,
     getFlatKanaList,
     splitMorae,
     parseAccentValue,

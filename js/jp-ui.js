@@ -389,16 +389,25 @@
   function getAllVerbs() { return [...st.customPack.verbs, ...JP.BUILTIN_VERBS]; }
   function getAllScenes() { return [...st.customPack.scenes, ...JP.JP_SCENES]; }
 
+  const failedVoiceKeys = new Set();
+
+  function getRankedJaVoices() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+    const voices = window.speechSynthesis.getVoices ? (window.speechSynthesis.getVoices() || []) : [];
+    if (JP && typeof JP.rankJaVoices === 'function') {
+      return JP.rankJaVoices(voices, failedVoiceKeys);
+    }
+    return voices.filter((v) => v && v.lang && v.lang.toLowerCase().startsWith('ja'));
+  }
+
   function refreshJaVoice() {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const voices = window.speechSynthesis.getVoices() || [];
-    st.jaVoice =
-      voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ja') && /kyoko|otoya|nanami|haruka|google/i.test(v.name)) ||
-      voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ja')) ||
-      null;
+    const ranked = getRankedJaVoices();
+    st.jaVoice = ranked[0] || null;
   }
 
   let speakWatchdogTimer = null;
+  let speakDelayTimer = null;
+  let speakSeqId = 0;
 
   function cleanDisplaySourceTitle(str) {
     return String(str || '')
@@ -412,7 +421,9 @@
     const onState = typeof o.onStateChange === 'function' ? o.onStateChange : null;
     const onFallback = typeof o.onUnavailable === 'function' ? o.onUnavailable : null;
     if (!text) return;
+    const reqSeq = ++speakSeqId;
     clearTimeout(speakWatchdogTimer);
+    clearTimeout(speakDelayTimer);
 
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       if (onState) onState('idle');
@@ -421,55 +432,136 @@
       return;
     }
 
+    const synth = window.speechSynthesis;
     try {
-      refreshJaVoice();
-      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
-      const hasJaVoice = !!st.jaVoice;
+      const allVoices = synth.getVoices ? (synth.getVoices() || []) : [];
+      const rankedJa = getRankedJaVoices();
+      st.jaVoice = rankedJa[0] || null;
 
-      // 若系统语音列表已加载且明确没有日语语音包，直接给出诚实反馈并走兜底音高
-      if (voices.length > 0 && !hasJaVoice) {
+      // 系统语音列表已就绪但完全不含任何日语语音包时，直接诚实反馈
+      if (allVoices.length > 0 && rankedJa.length === 0) {
         if (onState) onState('idle');
         if (onFallback) onFallback('当前设备未检测到日语系统语音');
         else toast('当前设备未检测到日语系统语音，请在系统设置中安装日语语音包');
         return;
       }
 
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'ja-JP';
-      u.rate = rate || 0.92;
-      if (st.jaVoice) u.voice = st.jaVoice;
+      // 构建自动降级候选队列：离线语音优先 -> 国内可达在线语音 -> 其他语音 -> 系统默认兜底
+      const candidates = rankedJa.slice(0, 4);
+      if (candidates.length === 0) {
+        candidates.push(null);
+      } else if (rankedJa.every((v) => v && v.localService === false)) {
+        candidates.push(null);
+      }
 
-      let settled = false;
-      let started = false;
-      const finish = (failed) => {
-        if (settled) return;
-        settled = true;
+      const needCancel = !!(synth.speaking || synth.pending);
+      if (needCancel) {
+        try { synth.cancel(); } catch (_) {}
+      }
+      if (synth.paused) {
+        try { synth.resume(); } catch (_) {}
+      }
+
+      let finished = false;
+      const done = (failed, reasonMsg) => {
+        if (finished || reqSeq !== speakSeqId) return;
+        finished = true;
         clearTimeout(speakWatchdogTimer);
+        clearTimeout(speakDelayTimer);
         if (onState) onState('idle');
         if (failed) {
-          if (onFallback) onFallback('当前设备未能播报日语语音');
-          else toast('当前设备未能播报日语语音，可检查系统语音设置');
+          const msg = reasonMsg || '当前设备未能播报日语语音';
+          if (onFallback) onFallback(msg);
+          else toast(`${msg}，可在系统设置安装离线日语语音包或改用 Edge`);
         }
       };
 
-      if (onState) onState('playing');
-      u.onstart = () => {
-        started = true;
-        clearTimeout(speakWatchdogTimer);
-        speakWatchdogTimer = setTimeout(() => finish(false), 4500);
-      };
-      u.onend = () => finish(false);
-      u.onerror = () => finish(true);
-
-      window.speechSynthesis.speak(u);
-
-      // 若 1 秒内系统朗读未触发启动，说明当前环境无可用日语语音引擎
-      speakWatchdogTimer = setTimeout(() => {
-        if (!started && !window.speechSynthesis.speaking) {
-          finish(true);
+      const tryCandidate = (idx) => {
+        if (finished || reqSeq !== speakSeqId) return;
+        if (idx >= candidates.length) {
+          const onlyRemote = rankedJa.length > 0 && rankedJa.every((v) => v && v.localService === false);
+          done(true, onlyRemote
+            ? '云端日语语音连接超时，且本机未安装离线日语语音包'
+            : '当前设备未能播报日语语音');
+          return;
         }
-      }, 1000);
+
+        const voice = candidates[idx];
+        const voiceKey = voice && JP && JP.getVoiceStableKey ? JP.getVoiceStableKey(voice) : '';
+        const isLocal = !voice || voice.localService === true;
+        const startTimeoutMs = isLocal ? 1600 : 2800;
+
+        let started = false;
+        let attemptSettled = false;
+
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ja-JP';
+        u.rate = rate || 0.92;
+        if (voice) u.voice = voice;
+
+        const failAttempt = (errCode) => {
+          if (attemptSettled || finished || reqSeq !== speakSeqId) return;
+          attemptSettled = true;
+          clearTimeout(speakWatchdogTimer);
+          // 若是被新的用户点击打断，静默结束不报错
+          if (errCode === 'canceled' || errCode === 'interrupted') {
+            if (reqSeq === speakSeqId && idx + 1 < candidates.length && !started) {
+              tryCandidate(idx + 1);
+            } else {
+              done(false);
+            }
+            return;
+          }
+          if (voiceKey) failedVoiceKeys.add(voiceKey);
+          try { synth.cancel(); } catch (_) {}
+          if (idx + 1 < candidates.length) {
+            speakDelayTimer = setTimeout(() => tryCandidate(idx + 1), 40);
+          } else {
+            const onlyRemote = rankedJa.length > 0 && rankedJa.every((v) => v && v.localService === false);
+            done(true, errCode === 'network' || onlyRemote
+              ? '在线日语语音暂不可达，建议在系统设置安装离线日语语音包'
+              : '当前设备未能播报日语语音');
+          }
+        };
+
+        u.onstart = () => {
+          if (finished || reqSeq !== speakSeqId) return;
+          started = true;
+          if (voice) st.jaVoice = voice;
+          clearTimeout(speakWatchdogTimer);
+          speakWatchdogTimer = setTimeout(() => {
+            attemptSettled = true;
+            done(false);
+          }, 6000);
+        };
+        u.onend = () => {
+          if (attemptSettled || finished || reqSeq !== speakSeqId) return;
+          attemptSettled = true;
+          done(false);
+        };
+        u.onerror = (ev) => {
+          failAttempt(ev && ev.error ? String(ev.error) : 'error');
+        };
+
+        if (idx === 0 && onState) onState('playing');
+        if (synth.paused) {
+          try { synth.resume(); } catch (_) {}
+        }
+        synth.speak(u);
+
+        speakWatchdogTimer = setTimeout(() => {
+          if (!started && !attemptSettled && reqSeq === speakSeqId && !synth.speaking) {
+            failAttempt('timeout');
+          }
+        }, startTimeoutMs);
+      };
+
+      // Chromium 同步 cancel() 后立即 speak() 易吞音，留 45ms 缓冲
+      if (needCancel) {
+        speakDelayTimer = setTimeout(() => tryCandidate(0), 45);
+      } else {
+        tryCandidate(0);
+      }
     } catch (_) {
       if (onState) onState('idle');
       if (onFallback) onFallback('语音播报暂不可用');

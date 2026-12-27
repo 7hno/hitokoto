@@ -227,4 +227,22 @@ test('10. 内置专题包目录与全部 JSON 扩展包格式严格合法', () =
   }
 });
 
-console.log(`=== 完成：${passed}/10 项日语引擎测试通过 ===`);
+test('11. 日语系统朗读语音排序：本机离线绝对优先、Google 云语音垫底、失败语音自动沉底', () => {
+  const mockVoices = [
+    { name: 'English US', lang: 'en-US', localService: true, voiceURI: 'en_us' },
+    { name: 'Google 日本語', lang: 'ja-JP', localService: false, voiceURI: 'google_ja' },
+    { name: 'Microsoft Nanami Online (Natural)', lang: 'ja-JP', localService: false, voiceURI: 'ms_nanami' },
+    { name: 'Microsoft Haruka - Japanese (Japan)', lang: 'ja-JP', localService: true, voiceURI: 'ms_haruka' },
+    { name: 'Kyoko', lang: 'ja-JP', localService: true, voiceURI: 'apple_kyoko' },
+  ];
+  const r1 = JP.rankJaVoices(mockVoices, new Set());
+  assert.deepEqual(r1.map((v) => v.voiceURI), ['apple_kyoko', 'ms_haruka', 'ms_nanami', 'google_ja']);
+
+  // 若某个语音在本次会话失败过，自动沉到队尾避坑
+  const r2 = JP.rankJaVoices(mockVoices, new Set(['apple_kyoko', 'google_ja']));
+  assert.equal(r2[0].voiceURI, 'ms_haruka');
+  assert.equal(r2[1].voiceURI, 'ms_nanami');
+  assert.equal(r2[r2.length - 1].voiceURI, 'google_ja');
+});
+
+console.log(`=== 完成：${passed}/11 项日语引擎测试通过 ===`);
