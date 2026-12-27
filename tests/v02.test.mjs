@@ -1,0 +1,399 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const JP = require('../js/jp-core.js');
+const AudioSession = require('../js/audio-session.js');
+const AudioStore = require('../js/audio-store.js');
+const StudyCore = require('../js/study-core.js');
+const StudyStore = require('../js/study-store.js');
+
+let passed = 0;
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } catch (err) {
+    console.error(`  FAIL  ${name}`);
+    console.error('       ', err && err.stack ? err.stack : err);
+    process.exitCode = 1;
+  }
+}
+
+function makeFakeTrack() {
+  const listeners = new Map();
+  return {
+    enabled: true,
+    stopped: false,
+    stop() { this.stopped = true; },
+    addEventListener(ev, fn) { listeners.set(ev, fn); },
+    removeEventListener(ev) { listeners.delete(ev); },
+    triggerEnded() { const fn = listeners.get('ended'); if (fn) fn(); },
+  };
+}
+
+function makeFakeAudioContext(opts) {
+  const o = opts || {};
+  let disconnectedCount = 0;
+  let closed = false;
+  const ctx = {
+    sampleRate: 24000,
+    state: 'running',
+    destination: { id: 'dest' },
+    createMediaStreamSource() {
+      if (o.failInit) throw new Error('mock init failed');
+      return {
+        connect() {},
+        disconnect() { disconnectedCount++; },
+      };
+    },
+    createScriptProcessor() {
+      return {
+        onaudioprocess: null,
+        connect() {},
+        disconnect() { disconnectedCount++; },
+      };
+    },
+    createGain() {
+      return {
+        gain: { value: 1 },
+        connect() {},
+        disconnect() { disconnectedCount++; },
+      };
+    },
+    async close() { closed = true; this.state = 'closed'; },
+    getStats: () => ({ disconnectedCount, closed }),
+  };
+  return ctx;
+}
+
+console.log('=== 语调叠影 v0.2 产品定稿验收核心测试 ===');
+
+await test('1. [P0-1 / A01 逻辑] 正常停止、切后台离开、延迟授权拦截与初始化失败兜底均释放音轨并关闭 AudioContext', async () => {
+  // 1a. 正常启动与停止
+  let lastCtx = null;
+  let track1 = makeFakeTrack();
+  let hidden = false;
+  let releaseReasons = [];
+  const ctrl = AudioSession.createAudioSessionController({
+    getMediaDevices: () => ({
+      async getUserMedia() { return { getTracks: () => [track1] }; },
+    }),
+    createAudioContext: () => { lastCtx = makeFakeAudioContext(); return lastCtx; },
+    isHidden: () => hidden,
+    onRelease: (r) => releaseReasons.push(r),
+  });
+
+  const startRes = await ctrl.start({ maxDurationMs: 10000 });
+  assert.equal(startRes.ok, true);
+  assert.equal(ctrl.getState().isRecording, true);
+
+  // 1b. 录音期间防重入
+  const dupRes = await ctrl.start({});
+  assert.equal(dupRes.ok, false);
+  assert.equal(dupRes.reason, 'busy');
+
+  ctrl.stop('manual_stop');
+  assert.equal(track1.stopped, true);
+  assert.equal(lastCtx.getStats().closed, true);
+  assert.equal(ctrl.getState().hasActiveStream, false);
+  assert.equal(ctrl.getState().hasActiveContext, false);
+
+  // 1c. 延迟授权在切后台后返回：不得启动录音且必须立即停止音轨
+  let resolveSlowMic;
+  let trackDelayed = makeFakeTrack();
+  const ctrl2 = AudioSession.createAudioSessionController({
+    getMediaDevices: () => ({
+      getUserMedia: () => new Promise((r) => { resolveSlowMic = r; }),
+    }),
+    createAudioContext: () => { lastCtx = makeFakeAudioContext(); return lastCtx; },
+    isHidden: () => hidden,
+  });
+  const pendingPromise = ctrl2.start({});
+  assert.equal(ctrl2.getState().isAcquiring, true);
+  hidden = true;
+  ctrl2.handlePageLeave('visibility_hidden');
+  resolveSlowMic({ getTracks: () => [trackDelayed] });
+  const lateRes = await pendingPromise;
+  assert.equal(lateRes.ok, false);
+  assert.equal(lateRes.reason, 'cancelled_during_acquire');
+  assert.equal(trackDelayed.stopped, true);
+  assert.equal(ctrl2.getState().isRecording, false);
+
+  // 1d. 拿到流后初始化节点抛错：必须兜底停轨
+  hidden = false;
+  let trackFail = makeFakeTrack();
+  const ctrl3 = AudioSession.createAudioSessionController({
+    getMediaDevices: () => ({
+      async getUserMedia() { return { getTracks: () => [trackFail] }; },
+    }),
+    createAudioContext: () => makeFakeAudioContext({ failInit: true }),
+    isHidden: () => false,
+  });
+  const failRes = await ctrl3.start({});
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.reason, 'init_error');
+  assert.equal(trackFail.stopped, true);
+  assert.equal(ctrl3.getState().isRecording, false);
+
+  // 1e. 系统抢占 track.ended 自动安全结束
+  let trackEnd = makeFakeTrack();
+  let ctxEnd = null;
+  const ctrl4 = AudioSession.createAudioSessionController({
+    getMediaDevices: () => ({
+      async getUserMedia() { return { getTracks: () => [trackEnd] }; },
+    }),
+    createAudioContext: () => { ctxEnd = makeFakeAudioContext(); return ctxEnd; },
+    isHidden: () => false,
+  });
+  await ctrl4.start({});
+  trackEnd.triggerEnded();
+  assert.equal(trackEnd.stopped, true);
+  assert.equal(ctxEnd.getStats().closed, true);
+  assert.equal(ctrl4.getState().isRecording, false);
+});
+
+await test('2. [P0-2 / A02] AudioStore 区分不可用、配额不足、报错与超时待确认，绝不伪报已保存', async () => {
+  const fakeBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/wav' });
+
+  AudioStore._setFaultMode('idb_unavailable');
+  const r1 = await AudioStore.saveClip('k1', fakeBlob, { durationSec: 1.2 });
+  assert.equal(r1.status, 'memory_only');
+  assert.equal(r1.persisted, false);
+  assert.equal(r1.reason, 'idb_unavailable');
+
+  AudioStore._setFaultMode('quota_exceeded');
+  const r2 = await AudioStore.saveClip('k2', fakeBlob, { durationSec: 1.2 });
+  assert.equal(r2.status, 'memory_only');
+  assert.equal(r2.persisted, false);
+  assert.equal(r2.reason, 'quota_exceeded');
+
+  AudioStore._setFaultMode('tx_error');
+  const r3 = await AudioStore.saveClip('k3', fakeBlob, { durationSec: 1.2 });
+  assert.equal(r3.status, 'memory_only');
+  assert.equal(r3.persisted, false);
+
+  AudioStore._setFaultMode('timeout');
+  const r4 = await AudioStore.saveClip('k4', fakeBlob, { durationSec: 1.2 });
+  assert.equal(r4.status, 'uncertain');
+  assert.equal(r4.persisted, false);
+  assert.equal(r4.reason, 'timeout');
+
+  AudioStore._setFaultMode(null);
+  AudioStore.clearMemoryCache();
+});
+
+await test('3. [P0-2 / A03] 同文不同作品两段「ありがとう」共存、独立编辑且删除互不损害', async () => {
+  let st = StudyCore.createEmptyStudyState();
+  const a = StudyCore.addCollectionScene(st, { title: '作品 A', jp: 'ありがとう', zh: '感谢 A', durationSec: 1.1 });
+  st = a.state;
+  const b = StudyCore.addCollectionScene(st, { title: '作品 B', jp: 'ありがとう', zh: '感谢 B', durationSec: 1.4 });
+  st = b.state;
+
+  assert.equal(st.scenes.length, 2);
+  assert.notEqual(a.scene.sceneId, b.scene.sceneId);
+  assert.notEqual(a.clip.clipId, b.clip.clipId);
+
+  // 修改其中一段字幕，另一段保持不变
+  const upd = StudyCore.updateSceneItem(st, a.scene.sceneId, { jp: 'ありがとうございます', zh: '修改后 A' });
+  st = upd.state;
+  const scA = st.scenes.find((s) => s.sceneId === a.scene.sceneId);
+  const scB = st.scenes.find((s) => s.sceneId === b.scene.sceneId);
+  assert.equal(scA.jp, 'ありがとうございます');
+  assert.equal(scB.jp, 'ありがとう');
+  assert.equal(scB.zh, '感谢 B');
+});
+
+await test('4. [P0-3 / A04] 未知声调保持 null 不画标准图，不冒充 0 型且不破坏已有「橋 2型」与真实平板型', async () => {
+  assert.equal(JP.parseAccentValue(null), null);
+  assert.equal(JP.parseAccentValue(''), null);
+  assert.equal(JP.parseAccentValue(undefined), null);
+  assert.equal(JP.parseAccentValue(0), 0);
+  assert.equal(JP.parseAccentValue('2'), 2);
+
+  const unkPat = JP.computePitchPattern(['は', 'し'], null);
+  assert.equal(unkPat.unknown, true);
+  assert.equal(unkPat.accent, null);
+  assert.deepEqual(unkPat.levels, []);
+
+  // 从在线查词与缺字段包分别导入「橋 はし」未知声调，以及新词「寝坊 ねぼう」未知声调
+  const m1 = JP.mergeCustomPacks({ pitch: [], verbs: [], scenes: [] }, {
+    name: '查词与缺字段包',
+    pitch: [
+      { kanji: '橋', kana: 'はし', accent: null, meaning: '桥（查词未知）' },
+      { kanji: '橋', kana: 'はし', meaning: '桥（缺accent字段）' },
+      { kanji: '寝坊', kana: 'ねぼう', meaning: '睡过头（缺accent字段）' },
+      { kanji: '飴', kana: 'あめ', accent: 0, meaning: '已核对平板型' },
+    ],
+  });
+  // 橋 已有内置 2 型，未知声调不得在旁新增伪 0 型或覆盖
+  assert.equal(m1.merged.pitch.some((p) => p.kanji === '橋' && p.accent === 0), false);
+  const nebou = m1.merged.pitch.find((p) => p.kanji === '寝坊');
+  assert.ok(nebou);
+  assert.equal(nebou.accent, null);
+});
+
+await test('5. [P0-4 / A05] 禁止删汉字伪造残缺假名；局部核对不自动确认整句；改原文自动重置核对态', async () => {
+  const s1 = JP.splitStageNoteToScene('学校に行きます\n去学校', '', '测验');
+  const s2 = JP.splitStageNoteToScene('本を読んでいます\n在看书', '', '测验');
+  const s3 = JP.splitStageNoteToScene('今日は何を食べますか\n今天吃什么', '', '测验');
+
+  assert.equal(s1.kana, '');
+  assert.equal(s2.kana, '');
+  assert.equal(s3.kana, '');
+  assert.equal(s1.kanaStatus, 'unverified');
+  assert.equal(s1.pitchAccent, null);
+  assert.equal(JP.isDictationEligible(s1), false);
+
+  // 仅核对局部词块「学校」
+  const partial = JP.verifySceneSpan(s1, '学校', 'がっこう');
+  assert.equal(JP.isDictationEligible(partial, '学校'), true);
+  assert.equal(JP.isDictationEligible(partial, '行きます'), false);
+  assert.equal(JP.isDictationEligible(partial), false);
+
+  // 修改原文后，受影响核对状态重置
+  const edited = JP.updateSceneTextAndResetVerification(partial, '会社に行きます', '');
+  assert.equal(JP.isDictationEligible(edited, '学校'), false);
+  assert.equal(edited.kanaStatus, 'unverified');
+});
+
+await test('6. [A06] 旧版迁移幂等（运行两次无重复）、个人备份预览校验且损坏文件不破坏原库', async () => {
+  const legacyPack = {
+    pitch: [
+      { kanji: '橋', kana: 'はし', accent: 0, group: '查词收藏', note: '在线查词收入（noun）' },
+      { kanji: '言葉', kana: 'ことば', accent: 0, group: '手动确认', accentSource: 'verified', note: '用户确认' },
+    ],
+    verbs: [],
+    scenes: [
+      { category: '旧收藏', jp: '学校に行きます', kana: 'にきます', zh: '去学校' },
+    ],
+  };
+  const clipMeta = new Map([['sc:学校に行きます', { key: 'sc:学校に行きます', durationSec: 1.5, mimeType: 'audio/wav' }]]);
+
+  let st = StudyCore.createEmptyStudyState();
+  const r1 = StudyCore.migrateLegacyV1Data(st, { customPack: legacyPack, clipMetaMap: clipMeta });
+  assert.equal(r1.migratedScenes, 1);
+  assert.equal(r1.cleanedUnknownAccents, 1);
+  assert.equal(r1.flaggedUnverifiedKana, 1);
+  assert.equal(r1.state.scenes[0].kana, '');
+  assert.equal(r1.cleanedCustomPack.pitch[0].accent, null);
+  assert.equal(r1.cleanedCustomPack.pitch[1].accent, 0);
+
+  // 二次迁移完全幂等
+  const r2 = StudyCore.migrateLegacyV1Data(r1.state, { customPack: r1.cleanedCustomPack, clipMetaMap: clipMeta });
+  assert.equal(r2.migratedScenes, 0);
+  assert.equal(r2.state.scenes.length, 1);
+
+  // 备份与损坏防护
+  const backup = StudyCore.buildFullBackupPayload(r2.state, [{ key: 'clip_1', base64: 'AAAA', mimeType: 'audio/wav' }], { preset: 'experienced' }, legacyPack);
+  const okPreview = StudyCore.validateAndPreviewBackup(JSON.stringify(backup), StudyCore.createEmptyStudyState());
+  assert.equal(okPreview.ok, true);
+  assert.equal(okPreview.preview.scenes, 1);
+  assert.equal(okPreview.preview.audioFiles, 1);
+
+  const badJson = StudyCore.validateAndPreviewBackup('{broken json', r2.state);
+  assert.equal(badJson.ok, false);
+  const wrongFormat = StudyCore.validateAndPreviewBackup(JSON.stringify({ name: '普通内容包', scenes: [] }), r2.state);
+  assert.equal(wrongFormat.ok, false);
+});
+
+await test('7. [A08 / A09 / A10 / A11] 收藏与建卡分离、首页五状态、FSRS 调度、不提前凑 3 张、连点幂等与撤销恢复', async () => {
+  const t0 = new Date('2026-12-27T09:00:00.000Z');
+  let st = StudyCore.createEmptyStudyState();
+
+  // 首次打开首页状态
+  const hFirst = StudyCore.computeHomeModel(st, { preset: 'beginner', dailyNewLimit: 5 }, { online: true }, t0);
+  assert.equal(hFirst.mode, 'first_open');
+
+  // 单纯收藏：复习卡数必须仍为 0
+  const bm = StudyCore.addCollectionScene(st, { title: '番剧01', jp: 'この曲、聴けば聴くほど好きになるんだよね。', zh: '这首歌越听越喜欢', durationSec: 2.8 });
+  st = bm.state;
+  assert.equal(st.cards.length, 0);
+
+  // 选一个结构建卡：默认只增 1 张，且查重生效
+  const c1 = StudyCore.createReviewCard(st, {
+    sceneId: bm.scene.sceneId,
+    clipId: bm.clip.clipId,
+    materialId: bm.material.materialId,
+    targetText: '聴けば聴くほど',
+    prompt: '说话人对这首歌的感受怎么变了？',
+    answer: '越听越喜欢（〜ば〜ほど）',
+    sentenceJp: bm.scene.jp,
+    sentenceZh: bm.scene.zh,
+  }, t0);
+  assert.equal(c1.ok, true);
+  st = c1.state;
+  assert.equal(st.cards.length, 1);
+  assert.equal(StudyCore.findDuplicateCards(st, '聴けば聴くほど', 'audio_recall').length, 1);
+
+  // 仅 1 张可练时，首页不凑满 3 张
+  const hOne = StudyCore.computeHomeModel(st, { preset: 'experienced', dailyNewLimit: 5 }, { online: false, micPermission: 'denied' }, t0);
+  assert.equal(hOne.mode, 'due_ready');
+  assert.equal(hOne.queueInfo.batchCards.length, 1);
+  assert.equal(hOne.notices.length, 2);
+
+  // 跟读记录不改任何 FSRS 状态
+  const beforeShadowDue = st.cards[0].fsrsState.due;
+  st = StudyCore.appendShadowRecord(st, { clipId: bm.clip.clipId, contourSimilarity: 95, reliable: true }).state;
+  assert.equal(st.cards[0].fsrsState.due, beforeShadowDue);
+
+  // 评分与连点幂等
+  const rGood = StudyCore.rateReviewCard(st, c1.card.cardId, 'good', t0, 'req_fixed_1');
+  assert.equal(rGood.ok, true);
+  assert.equal(rGood.duplicate, false);
+  assert.equal(rGood.log.algorithmVersion, 'ts-fsrs@6.0.1');
+  const rDup = StudyCore.rateReviewCard(rGood.state, c1.card.cardId, 'good', t0, 'req_fixed_1');
+  assert.equal(rDup.duplicate, true);
+  assert.equal(rDup.state.reviewLogs.length, 1);
+  st = rGood.state;
+
+  // 刚评完未到期，队列必须为空（不提前调度未到期卡）
+  const qAfter = StudyCore.buildReviewQueue(st, new Date(t0.getTime() + 60 * 1000), { dailyNewLimit: 5, batchSize: 3 });
+  assert.equal(qAfter.totalEligible, 0);
+  assert.equal(qAfter.todayNewLearned, 1);
+
+  // 撤销上次评分：到期时间、状态、队列和当日计数完全回到评分前，且保留 undone 标记
+  const undo = StudyCore.undoReviewLog(st, rGood.log.logId);
+  assert.equal(undo.ok, true);
+  st = undo.state;
+  assert.equal(st.reviewLogs[0].undone, true);
+  assert.equal(st.cards[0].fsrsState.state, 0);
+  const qRestored = StudyCore.buildReviewQueue(st, t0, { dailyNewLimit: 5, batchSize: 3 });
+  assert.equal(qRestored.totalEligible, 1);
+  assert.equal(qRestored.todayNewLearned, 0);
+
+  // 超过 3 张新卡时，批次只出 3 张；每日新卡设为 0 时仍可处理已到期卡
+  for (let i = 0; i < 4; i++) {
+    st = StudyCore.createReviewCard(st, {
+      clipId: bm.clip.clipId,
+      targetText: `表达${i}`,
+      prompt: `问题${i}`,
+      answer: `答案${i}`,
+    }, t0).state;
+  }
+  const qBatch3 = StudyCore.buildReviewQueue(st, t0, { dailyNewLimit: 5, batchSize: 3 });
+  assert.equal(qBatch3.batchCards.length, 3);
+
+  // 让第 1 张卡变为已到期状态，然后把每日新卡限额设为 0，验证已到期卡仍可照常复习
+  const r1 = StudyCore.rateReviewCard(st, c1.card.cardId, 'again', t0, 'req_due_test');
+  st = r1.state;
+  const futureTime = new Date(t0.getTime() + 2 * 60 * 60 * 1000);
+  const qZeroNew = StudyCore.buildReviewQueue(st, futureTime, { dailyNewLimit: 0, batchSize: 3 });
+  assert.equal(qZeroNew.dueCount, 1);
+  assert.equal(qZeroNew.newAvailableCount, 0);
+  assert.equal(qZeroNew.totalEligible, 1);
+
+  // 撤销建卡不影响原收藏
+  const undoCard = StudyCore.undoCreateCard(st, c1.card.cardId);
+  assert.equal(undoCard.ok, true);
+  assert.equal(undoCard.state.scenes.find((s) => s.sceneId === bm.scene.sceneId).bookmarked, true);
+
+  // StudyStore 模拟写入失败时不返回 ok
+  StudyStore._setFaultMode('tx_error');
+  const failCommit = await StudyStore.commitState(st);
+  assert.equal(failCommit.ok, false);
+  StudyStore._setFaultMode(null);
+});
+
+console.log(`=== 完成：${passed}/7 组 v0.2 核心验收测试通过 ===`);

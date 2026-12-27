@@ -1,0 +1,947 @@
+/**
+ * 语调叠影精听复读工坊：v0.2 离线 FSRS 调度、七类学习实体、旧版迁移与完整备份核心（纯逻辑，零构建）
+ * 锁定算法实现：ts-fsrs@6.0.1（默认参数，目标保持率 90%）
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    const fsrsLib = require('./vendor/ts-fsrs-6.0.1.umd.js');
+    const jpCore = require('./jp-core.js');
+    module.exports = factory(fsrsLib, jpCore);
+  } else {
+    root.ShadowStudyCore = factory(root.FSRS, root.ShadowJpCore);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (FSRS_LIB, JP) {
+  'use strict';
+
+  const SCHEMA_VERSION = 2;
+  const FSRS_LIB_VERSION = 'ts-fsrs@6.0.1';
+  const DEFAULT_RETENTION = 0.9;
+  const DEFAULT_DAILY_NEW_LIMIT = 5;
+  const DEFAULT_BATCH_SIZE = 3;
+
+  function createScheduler() {
+    if (!FSRS_LIB || typeof FSRS_LIB.fsrs !== 'function') {
+      throw new Error('缺少离线 FSRS 库（js/vendor/ts-fsrs-6.0.1.umd.js）');
+    }
+    const params = FSRS_LIB.generatorParameters({
+      request_retention: DEFAULT_RETENTION,
+      enable_fuzz: false,
+    });
+    return FSRS_LIB.fsrs(params);
+  }
+
+  const scheduler = createScheduler();
+
+  const RATING_MAP = {
+    again: FSRS_LIB.Rating.Again,
+    hard: FSRS_LIB.Rating.Hard,
+    good: FSRS_LIB.Rating.Good,
+    easy: FSRS_LIB.Rating.Easy,
+  };
+
+  const RATING_LABELS = {
+    again: '忘记',
+    hard: '困难',
+    good: '记得',
+    easy: '轻松',
+  };
+
+  function createStableId(prefix) {
+    const p = String(prefix || 'id');
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `${p}_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+    }
+    const rand = Math.random().toString(36).slice(2, 10);
+    return `${p}_${Date.now().toString(36)}_${rand}`;
+  }
+
+  function deterministicHash(str) {
+    let h = 2166136261;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function toDate(val) {
+    if (val instanceof Date) return new Date(val.getTime());
+    if (typeof val === 'number' || typeof val === 'string') {
+      const d = new Date(val);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    return new Date();
+  }
+
+  function serializeFsrsCard(c) {
+    if (!c) return null;
+    return {
+      due: toDate(c.due).toISOString(),
+      stability: Number(c.stability) || 0,
+      difficulty: Number(c.difficulty) || 0,
+      elapsed_days: Number(c.elapsed_days) || 0,
+      scheduled_days: Number(c.scheduled_days) || 0,
+      learning_steps: Number(c.learning_steps) || 0,
+      reps: Number(c.reps) || 0,
+      lapses: Number(c.lapses) || 0,
+      state: Number(c.state) || 0,
+      last_review: c.last_review ? toDate(c.last_review).toISOString() : null,
+    };
+  }
+
+  function hydrateFsrsCard(s) {
+    if (!s) return FSRS_LIB.createEmptyCard(new Date());
+    const out = {
+      due: toDate(s.due),
+      stability: Number(s.stability) || 0,
+      difficulty: Number(s.difficulty) || 0,
+      elapsed_days: Number(s.elapsed_days) || 0,
+      scheduled_days: Number(s.scheduled_days) || 0,
+      learning_steps: Number(s.learning_steps) || 0,
+      reps: Number(s.reps) || 0,
+      lapses: Number(s.lapses) || 0,
+      state: Number(s.state) || 0,
+    };
+    if (s.last_review) out.last_review = toDate(s.last_review);
+    return out;
+  }
+
+  function createEmptyStudyState() {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      algorithmVersion: FSRS_LIB_VERSION,
+      materials: [],
+      clips: [],
+      scenes: [],
+      points: [],
+      cards: [],
+      reviewLogs: [],
+      shadowRecords: [],
+      migrations: {
+        legacyV1Done: false,
+        migratedAt: null,
+        stats: null,
+      },
+    };
+  }
+
+  function cloneState(st) {
+    return JSON.parse(JSON.stringify(st || createEmptyStudyState()));
+  }
+
+  function getLocalDayKey(date) {
+    const d = toDate(date);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  /**
+   * 仅收藏片段：保留素材、独立切片与句卡（允许同文不同出处共存，绝不自动创建复习卡）(A03 / A09)
+   */
+  function addCollectionScene(state, payload) {
+    const next = cloneState(state);
+    const nowIso = new Date().toISOString();
+    const materialId = payload.materialId || createStableId('mat');
+    const clipId = payload.clipId || createStableId('clip');
+    const sceneId = payload.sceneId || createStableId('sc');
+
+    let mat = next.materials.find((m) => m.materialId === materialId);
+    if (!mat) {
+      mat = {
+        materialId,
+        title: String(payload.title || '个人精听素材').trim(),
+        sourceType: String(payload.sourceType || 'user_import'),
+        audioType: String(payload.audioType || 'user_import'),
+        sourceCredit: String(payload.sourceCredit || '').trim(),
+        license: String(payload.license || '').trim(),
+        packId: String(payload.packId || '').trim(),
+        packVersion: String(payload.packVersion || '').trim(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      next.materials.unshift(mat);
+    } else {
+      mat.updatedAt = nowIso;
+    }
+
+    let clip = next.clips.find((c) => c.clipId === clipId);
+    if (!clip && payload.hasAudio !== false) {
+      clip = {
+        clipId,
+        materialId,
+        startSec: Number(payload.startSec) || 0,
+        endSec: Number(payload.endSec) || Number(payload.durationSec) || 0,
+        durationSec: Number(payload.durationSec) || 0,
+        mimeType: String(payload.mimeType || 'audio/wav'),
+        audioType: String(payload.audioType || 'user_import'),
+        storageStatus: String(payload.storageStatus || 'persisted'),
+        legacyClipKey: String(payload.legacyClipKey || ''),
+        audioUrl: String(payload.audioUrl || ''),
+        createdAt: nowIso,
+      };
+      next.clips.unshift(clip);
+    }
+
+    const jpText = String(payload.jp || '').trim();
+    const hasKanji = JP ? JP.containsKanji(jpText) : /[\u4e00-\u9faf]/.test(jpText);
+    const rawKana = payload.kana != null ? String(payload.kana).trim() : '';
+    const safeKana = rawKana && !(hasKanji && rawKana === jpText) ? rawKana : (!hasKanji ? jpText : '');
+
+    const scene = {
+      sceneId,
+      materialId,
+      clipId: clip ? clip.clipId : (payload.clipId || ''),
+      jp: jpText,
+      kana: safeKana,
+      kanaStatus: payload.kanaStatus === 'verified' && safeKana ? 'verified' : 'unverified',
+      verifiedSpans: Array.isArray(payload.verifiedSpans) ? payload.verifiedSpans : [],
+      romaji: String(payload.romaji || '').trim(),
+      zh: String(payload.zh || '').trim(),
+      notes: String(payload.notes || payload.tip || '').trim(),
+      category: String(payload.category || '我的收藏').trim(),
+      chunks: Array.isArray(payload.chunks) ? payload.chunks : [],
+      bookmarked: payload.bookmarked !== false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    next.scenes.unshift(scene);
+
+    return { state: next, material: mat, clip, scene };
+  }
+
+  /**
+   * 修改某条句卡字幕/笔记（不影响同文另一来源的句卡，修改原文同步重置待核对状态）(A03 / A05)
+   */
+  function updateSceneItem(state, sceneId, patch) {
+    const next = cloneState(state);
+    const sc = next.scenes.find((s) => s.sceneId === sceneId);
+    if (!sc) return { state: next, scene: null };
+    const jpChanged = patch.jp !== undefined && String(patch.jp).trim() !== sc.jp;
+    const kanaChanged = patch.kana !== undefined && String(patch.kana).trim() !== sc.kana;
+    if (patch.jp !== undefined) sc.jp = String(patch.jp).trim();
+    if (patch.kana !== undefined) sc.kana = String(patch.kana).trim();
+    if (patch.zh !== undefined) sc.zh = String(patch.zh).trim();
+    if (patch.notes !== undefined) sc.notes = String(patch.notes).trim();
+    if (jpChanged || kanaChanged) {
+      sc.kanaStatus = patch.kanaStatus === 'verified' && sc.kana ? 'verified' : 'unverified';
+      if (jpChanged) {
+        sc.verifiedSpans = (sc.verifiedSpans || []).filter((sp) => sp && sp.text && sc.jp.includes(sp.text));
+      }
+    } else if (patch.kanaStatus) {
+      sc.kanaStatus = patch.kanaStatus;
+    }
+    if (Array.isArray(patch.verifiedSpans)) {
+      sc.verifiedSpans = patch.verifiedSpans;
+    }
+    sc.updatedAt = new Date().toISOString();
+    return { state: next, scene: sc };
+  }
+
+  /**
+   * 取消收藏与删除音频分离 (A09 / 03节)
+   */
+  function unbookmarkScene(state, sceneId) {
+    const next = cloneState(state);
+    const sc = next.scenes.find((s) => s.sceneId === sceneId);
+    if (sc) {
+      sc.bookmarked = false;
+      sc.updatedAt = new Date().toISOString();
+    }
+    return { state: next, scene: sc || null };
+  }
+
+  function getClipDeletionImpact(state, clipId) {
+    if (!clipId) return { scenes: [], cards: [] };
+    const scenes = (state.scenes || []).filter((s) => s.clipId === clipId);
+    const cards = (state.cards || []).filter((c) => !c.archived && c.clipId === clipId);
+    return { scenes, cards };
+  }
+
+  /**
+   * 建卡前查重：同目标与同练习方向优先提示补充例句或打开已有卡 (A09)
+   */
+  function findDuplicateCards(state, targetText, direction) {
+    const t = String(targetText || '').trim().toLowerCase();
+    const dir = direction || 'audio_recall';
+    if (!t) return [];
+    const pointsById = new Map((state.points || []).map((p) => [p.pointId, p]));
+    return (state.cards || []).filter((c) => {
+      if (c.archived || c.direction !== dir) return false;
+      const pt = pointsById.get(c.pointId);
+      const cand = String((pt && pt.targetText) || c.highlightText || '').trim().toLowerCase();
+      return cand === t;
+    });
+  }
+
+  /**
+   * 为已有知识点补充新例句来源（不重复建卡）
+   */
+  function appendExampleToPoint(state, pointId, exampleLink) {
+    const next = cloneState(state);
+    const pt = next.points.find((p) => p.pointId === pointId);
+    if (!pt) return { state: next, point: null };
+    pt.exampleLinks = Array.isArray(pt.exampleLinks) ? pt.exampleLinks : [];
+    const exists = pt.exampleLinks.some((e) => e.sceneId === exampleLink.sceneId && e.clipId === exampleLink.clipId);
+    if (!exists) {
+      pt.exampleLinks.push({
+        sceneId: String(exampleLink.sceneId || ''),
+        clipId: String(exampleLink.clipId || ''),
+        materialId: String(exampleLink.materialId || ''),
+        jp: String(exampleLink.jp || ''),
+        zh: String(exampleLink.zh || ''),
+        startSec: Number(exampleLink.startSec) || 0,
+        endSec: Number(exampleLink.endSec) || 0,
+      });
+    }
+    return { state: next, point: pt };
+  }
+
+  /**
+   * 从原声句卡/选区创建 1 张原声盲听复习卡 (A09 / A10)
+   * 若无音频则拒绝生成无法播放的盲听卡（仅允许存入资料库知识点）
+   */
+  function createReviewCard(state, payload, now) {
+    const nowDate = toDate(now);
+    const nowIso = nowDate.toISOString();
+    const direction = payload.direction || 'audio_recall';
+    const targetText = String(payload.targetText || '').trim();
+    if (!targetText) {
+      return { ok: false, reason: 'missing_target', state };
+    }
+    if (direction === 'audio_recall' && !payload.clipId && !payload.audioSource) {
+      return { ok: false, reason: 'missing_audio', state };
+    }
+
+    const next = cloneState(state);
+    const accentVal = JP ? JP.parseAccentValue(payload.accent) : null;
+    const pointId = payload.pointId || createStableId('pt');
+    let pt = next.points.find((p) => p.pointId === pointId);
+    if (!pt) {
+      pt = {
+        pointId,
+        targetText,
+        reading: String(payload.reading || '').trim(),
+        readingStatus: payload.readingStatus === 'verified' && payload.reading ? 'verified' : 'unverified',
+        accent: accentVal,
+        accentSource: accentVal === null ? 'unknown' : String(payload.accentSource || 'user'),
+        meaning: String(payload.meaning || '').trim(),
+        usageNote: String(payload.usageNote || '').trim(),
+        contrastNote: String(payload.contrastNote || '').trim(),
+        exampleLinks: [],
+        createdAt: nowIso,
+      };
+      next.points.unshift(pt);
+    }
+
+    if (payload.sceneId || payload.clipId) {
+      const exists = pt.exampleLinks.some((e) => e.sceneId === payload.sceneId && e.clipId === payload.clipId);
+      if (!exists) {
+        pt.exampleLinks.push({
+          sceneId: String(payload.sceneId || ''),
+          clipId: String(payload.clipId || ''),
+          materialId: String(payload.materialId || ''),
+          jp: String(payload.sentenceJp || ''),
+          zh: String(payload.sentenceZh || ''),
+          startSec: Number(payload.startSec) || 0,
+          endSec: Number(payload.endSec) || 0,
+        });
+      }
+    }
+
+    const cardId = createStableId('card');
+    const emptyFsrs = serializeFsrsCard(FSRS_LIB.createEmptyCard(nowDate));
+    const card = {
+      cardId,
+      pointId: pt.pointId,
+      sceneId: String(payload.sceneId || ''),
+      clipId: String(payload.clipId || ''),
+      materialId: String(payload.materialId || ''),
+      direction,
+      prompt: String(payload.prompt || `听原声，回忆「${targetText}」在这句话里的意思或用法。`).trim(),
+      answer: String(payload.answer || payload.meaning || '').trim(),
+      highlightText: targetText,
+      sentenceJp: String(payload.sentenceJp || '').trim(),
+      sentenceKana: String(payload.sentenceKana || '').trim(),
+      sentenceKanaStatus: String(payload.sentenceKanaStatus || 'unverified'),
+      sentenceZh: String(payload.sentenceZh || '').trim(),
+      explanation: String(payload.explanation || payload.usageNote || '').trim(),
+      contrastTip: String(payload.contrastTip || payload.contrastNote || '').trim(),
+      sourceTitle: String(payload.sourceTitle || '').trim(),
+      audioType: String(payload.audioType || 'user_import'),
+      fsrsState: emptyFsrs,
+      createdAt: nowIso,
+      archived: false,
+    };
+    next.cards.unshift(card);
+
+    return { ok: true, state: next, point: pt, card };
+  }
+
+  /**
+   * 撤销建卡（不影响原收藏与原声切片）(A09)
+   */
+  function undoCreateCard(state, cardId) {
+    const next = cloneState(state);
+    const idx = next.cards.findIndex((c) => c.cardId === cardId);
+    if (idx < 0) return { ok: false, state: next };
+    const removed = next.cards[idx];
+    next.cards.splice(idx, 1);
+    const stillUsed = next.cards.some((c) => c.pointId === removed.pointId);
+    if (!stillUsed) {
+      next.points = next.points.filter((p) => p.pointId !== removed.pointId);
+    }
+    return { ok: true, state: next, removedCard: removed };
+  }
+
+  /**
+   * 统计当日有效（未撤销）首次学习新卡数
+   */
+  function countTodayNewLearned(reviewLogs, now) {
+    const dayKey = getLocalDayKey(now);
+    const seen = new Set();
+    for (const log of (reviewLogs || [])) {
+      if (!log || log.undone) continue;
+      if (getLocalDayKey(log.reviewedAt) !== dayKey) continue;
+      const beforeStateVal = log.beforeState ? Number(log.beforeState.state) : -1;
+      if (beforeStateVal === FSRS_LIB.State.New) {
+        seen.add(log.cardId);
+      }
+    }
+    return seen.size;
+  }
+
+  /**
+   * 统计当日有效复习总次数
+   */
+  function countTodayEffectiveReviews(reviewLogs, now) {
+    const dayKey = getLocalDayKey(now);
+    let n = 0;
+    for (const log of (reviewLogs || [])) {
+      if (!log || log.undone) continue;
+      if (getLocalDayKey(log.reviewedAt) === dayKey) n++;
+    }
+    return n;
+  }
+
+  /**
+   * 构建到期与新卡队列（绝不为凑满 3 张而把未到期卡提前调度）(A08 / A10)
+   */
+  function buildReviewQueue(state, now, opts) {
+    const nowDate = toDate(now);
+    const o = opts || {};
+    const dailyNewLimit = Math.max(0, Number.isFinite(Number(o.dailyNewLimit)) ? Math.trunc(Number(o.dailyNewLimit)) : DEFAULT_DAILY_NEW_LIMIT);
+    const batchSize = Math.max(1, Number.isFinite(Number(o.batchSize)) ? Math.trunc(Number(o.batchSize)) : DEFAULT_BATCH_SIZE);
+    const activeCards = (state && Array.isArray(state.cards) ? state.cards : []).filter((c) => !c.archived);
+
+    const dueCards = [];
+    const newCards = [];
+    let futureCardsCount = 0;
+
+    for (const card of activeCards) {
+      const fs = card.fsrsState || serializeFsrsCard(FSRS_LIB.createEmptyCard(nowDate));
+      if (Number(fs.state) === FSRS_LIB.State.New) {
+        newCards.push(card);
+      } else {
+        const dueDate = toDate(fs.due);
+        if (dueDate.getTime() <= nowDate.getTime()) {
+          dueCards.push(card);
+        } else {
+          futureCardsCount++;
+        }
+      }
+    }
+
+    dueCards.sort((a, b) => toDate(a.fsrsState.due).getTime() - toDate(b.fsrsState.due).getTime());
+    newCards.sort((a, b) => toDate(a.createdAt).getTime() - toDate(b.createdAt).getTime());
+
+    const todayNewLearned = countTodayNewLearned(state.reviewLogs, nowDate);
+    const remainingNewQuota = Math.max(0, dailyNewLimit - todayNewLearned);
+    const allowedNewCards = newCards.slice(0, remainingNewQuota);
+
+    // 到期卡永远优先，未到期卡绝不提前进入队列
+    const queue = [...dueCards, ...allowedNewCards];
+    const batchCards = queue.slice(0, batchSize);
+
+    return {
+      dueCount: dueCards.length,
+      newTotalCount: newCards.length,
+      newAvailableCount: allowedNewCards.length,
+      futureCardsCount,
+      todayNewLearned,
+      dailyNewLimit,
+      todayReviews: countTodayEffectiveReviews(state.reviewLogs, nowDate),
+      totalEligible: queue.length,
+      queue,
+      batchCards,
+    };
+  }
+
+  function formatIntervalHuman(fromDate, toDateVal) {
+    const diffMs = Math.max(0, toDate(toDateVal).getTime() - toDate(fromDate).getTime());
+    const mins = Math.round(diffMs / 60000);
+    if (mins < 60) return `${Math.max(1, mins)} 分钟`;
+    const hours = Math.round(mins / 60);
+    if (hours < 24) return `${hours} 小时`;
+    const days = Math.round(hours / 24);
+    if (days < 30) return `${days} 天`;
+    const months = (days / 30).toFixed(1).replace(/\.0$/, '');
+    return `${months} 个月`;
+  }
+
+  function previewRatingIntervals(card, now) {
+    const nowDate = toDate(now);
+    const hydrated = hydrateFsrsCard(card && card.fsrsState);
+    const out = {};
+    for (const key of ['again', 'hard', 'good', 'easy']) {
+      const res = scheduler.next(hydrated, nowDate, RATING_MAP[key]);
+      out[key] = {
+        label: RATING_LABELS[key],
+        due: res.card.due.toISOString(),
+        intervalText: formatIntervalHuman(nowDate, res.card.due),
+      };
+    }
+    return out;
+  }
+
+  /**
+   * 执行四档自评并生成带前后状态快照的 ReviewLog（带 requestId 幂等防连点）(A10 / A11)
+   */
+  function rateReviewCard(state, cardId, ratingKey, now, requestId) {
+    const ratingNum = RATING_MAP[ratingKey];
+    if (!ratingNum) {
+      return { ok: false, reason: 'invalid_rating', state };
+    }
+    const reqId = requestId ? String(requestId) : createStableId('req');
+    const existingDup = (state.reviewLogs || []).find((l) => l && l.requestId === reqId);
+    if (existingDup) {
+      const existingCard = (state.cards || []).find((c) => c.cardId === existingDup.cardId) || null;
+      return { ok: true, duplicate: true, state, card: existingCard, log: existingDup };
+    }
+
+    const next = cloneState(state);
+    const card = next.cards.find((c) => c.cardId === cardId);
+    if (!card) {
+      return { ok: false, reason: 'card_not_found', state };
+    }
+
+    const nowDate = toDate(now);
+    const beforeSnapshot = serializeFsrsCard(hydrateFsrsCard(card.fsrsState));
+    const scheduled = scheduler.next(hydrateFsrsCard(beforeSnapshot), nowDate, ratingNum);
+    const afterSnapshot = serializeFsrsCard(scheduled.card);
+
+    card.fsrsState = afterSnapshot;
+    const log = {
+      logId: createStableId('log'),
+      cardId: card.cardId,
+      pointId: card.pointId,
+      direction: card.direction,
+      reviewedAt: nowDate.toISOString(),
+      rating: ratingKey,
+      ratingValue: ratingNum,
+      beforeState: beforeSnapshot,
+      afterState: afterSnapshot,
+      algorithmVersion: FSRS_LIB_VERSION,
+      undone: false,
+      undoneAt: null,
+      requestId: reqId,
+    };
+    next.reviewLogs.push(log);
+
+    return { ok: true, duplicate: false, state: next, card, log };
+  }
+
+  /**
+   * 撤销上次有效评分：恢复评分前到期时间、状态、队列与当日计数，并保留撤销标记供核对 (A11)
+   */
+  function undoReviewLog(state, targetLogId) {
+    const next = cloneState(state);
+    let log = null;
+    if (targetLogId) {
+      log = next.reviewLogs.find((l) => l.logId === targetLogId && !l.undone);
+    } else {
+      for (let i = next.reviewLogs.length - 1; i >= 0; i--) {
+        if (!next.reviewLogs[i].undone) {
+          log = next.reviewLogs[i];
+          break;
+        }
+      }
+    }
+    if (!log) {
+      return { ok: false, reason: 'no_undoable_log', state };
+    }
+    const card = next.cards.find((c) => c.cardId === log.cardId);
+    if (!card) {
+      return { ok: false, reason: 'card_not_found', state };
+    }
+    card.fsrsState = serializeFsrsCard(hydrateFsrsCard(log.beforeState));
+    log.undone = true;
+    log.undoneAt = new Date().toISOString();
+    return { ok: true, state: next, card, undoneLog: log };
+  }
+
+  /**
+   * 记录跟读练习（与复习评分彻底分离，绝不修改 FSRS 调度）(A10 / A13)
+   */
+  function appendShadowRecord(state, rec) {
+    const next = cloneState(state);
+    const row = {
+      shadowId: createStableId('sh'),
+      clipId: String(rec.clipId || ''),
+      sceneId: String(rec.sceneId || ''),
+      recordedAt: new Date().toISOString(),
+      savedAudioClipId: String(rec.savedAudioClipId || ''),
+      contourSimilarity: Number.isFinite(Number(rec.contourSimilarity)) ? Number(rec.contourSimilarity) : null,
+      reliable: rec.reliable !== false,
+      durationSec: Number(rec.durationSec) || 0,
+    };
+    next.shadowRecords.unshift(row);
+    if (next.shadowRecords.length > 200) next.shadowRecords.length = 200;
+    return { state: next, record: row };
+  }
+
+  /**
+   * 轻量本地候选表达探测器（辅助在手机上快速点选口语缩约/结构，不代替用户手选）
+   */
+  const EXPRESSION_RULES = [
+    { re: /[^\s、。！？]{1,5}(?:ちゃった|じゃった|ちゃう|じゃう|ちゃって|じゃって)/g, role: '口语缩约', note: '「〜てしまう」口语缩约（忍不住 / 不小心完成）' },
+    { re: /[^\s、。！？]{1,5}(?:といた|とく|どいた|どく)/g, role: '口语缩约', note: '「〜ておく」口语缩约（提前做好准备）' },
+    { re: /[^\s、。！？]{1,5}(?:なきゃいけない|なきゃ|ないとやばい|ないと)/g, role: '必须/条件缩约', note: '「〜なければいけない」口语缩约' },
+    { re: /(?:先に)?(?:行ってて|待ってて|食べてて|見てて|帰ってて)/g, role: '行动方向缩约', note: '「〜ていて」口语省い，留意动作执行者' },
+    { re: /[^\s、。！？]{1,6}ば[^\s、。！？]{1,6}ほど/g, role: '程度变化结构', note: '「〜ば〜ほど」表示越……越……' },
+    { re: /[^\s、。！？]{1,5}に(?:直接)?聞[くいた]/g, role: '助词搭配', note: '「人 + に + 聞く」向某人打听/询问' },
+    { re: /[^\s、。！？]{1,5}に遅れ[^\s、。！？]{0,4}/g, role: '助词搭配', note: '「〜に遅れる」迟到对象用助词 に' },
+    { re: /(?:今日|一日|世界中|今年)中(?:に)?/g, role: '时间/范围后缀', note: '「〜中（じゅう）」在……之内 / 整个期间' },
+    { re: /まさか[^\s、。！？]{1,10}なんて/g, role: '语气结构', note: '「まさか〜なんて」万万没想到竟然……' },
+  ];
+
+  function detectCandidateExpressions(jpText) {
+    const s = String(jpText || '').trim();
+    if (!s) return [];
+    const seen = new Set();
+    const hits = [];
+    for (const rule of EXPRESSION_RULES) {
+      rule.re.lastIndex = 0;
+      let m;
+      while ((m = rule.re.exec(s)) !== null) {
+        const text = m[0].trim();
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        hits.push({ text, role: rule.role, note: rule.note });
+      }
+    }
+    return hits.slice(0, 6);
+  }
+
+  /**
+   * 计算首页 5 种状态（严格对齐定稿 02 节与 A08）
+   */
+  function computeHomeModel(state, prefs, env, now) {
+    const q = buildReviewQueue(state, now, {
+      dailyNewLimit: prefs && prefs.dailyNewLimit != null ? prefs.dailyNewLimit : DEFAULT_DAILY_NEW_LIMIT,
+      batchSize: DEFAULT_BATCH_SIZE,
+    });
+    const hasRecent = !!(prefs && prefs.lastSession && prefs.lastSession.title);
+    const hasAnyCards = (state.cards || []).some((c) => !c.archived);
+    const hasHistory = (state.reviewLogs || []).length > 0 || (state.scenes || []).length > 0 || hasRecent;
+
+    let mode = 'first_open';
+    let primaryAction = 'listen_first';
+    let primaryLabel = '听第一句示例';
+    let secondaryHint = '无需导入文件或开麦，约 3 分钟先听懂一个词再听清整句';
+
+    if (q.totalEligible > 0) {
+      mode = 'due_ready';
+      primaryAction = 'start_review';
+      const batchN = q.batchCards.length;
+      primaryLabel = batchN < DEFAULT_BATCH_SIZE
+        ? `开始盲听，先练 ${batchN} 张`
+        : `开始盲听，先练 ${DEFAULT_BATCH_SIZE} 张`;
+      secondaryHint = q.dueCount > 0
+        ? `当前到期 ${q.dueCount} 张，今日可学新卡 ${q.newAvailableCount} 张（不要求一次清空）`
+        : `当前有 ${q.newAvailableCount} 张新卡待首次学习`;
+    } else if (hasRecent) {
+      mode = 'review_done';
+      primaryAction = 'resume_listen';
+      primaryLabel = '继续上次精听';
+      secondaryHint = hasAnyCards
+        ? `当前没有到期卡片，已入队新卡共 ${q.newTotalCount} 张（今日已学 ${q.todayNewLearned}/${q.dailyNewLimit}）`
+        : '回到最近停下的那一句，听清卡住的地方再决定是否建卡';
+    } else if (hasHistory) {
+      mode = 'no_recent';
+      primaryAction = 'listen_first';
+      primaryLabel = '听第一句示例';
+      secondaryHint = '暂无最近播放记录，可从精选示例开始或导入自己的原声素材';
+    }
+
+    const notices = [];
+    if (env && env.online === false) {
+      notices.push('当前处于离线状态：本地原声播放、跟读回听、复习与自评均可正常使用，仅在线查词与远程同步暂停。');
+    }
+    if (env && env.micPermission === 'denied') {
+      notices.push('麦克风权限已关闭：不影响听原声、查看拆解与盲听自评，需要跟读时可在系统设置中开启。');
+    }
+
+    return {
+      mode,
+      primaryAction,
+      primaryLabel,
+      secondaryHint,
+      queueInfo: q,
+      hasRecent,
+      lastSession: (prefs && prefs.lastSession) || null,
+      notices,
+    };
+  }
+
+  /**
+   * 幂等迁移旧版 v1 数据（重复执行不增加副本，识别旧查词伪 0 型与残缺假名）(A04 / A06)
+   */
+  function migrateLegacyV1Data(currentState, legacyInput) {
+    const next = cloneState(currentState);
+    const input = legacyInput || {};
+    const customPack = input.customPack || { pitch: [], verbs: [], scenes: [] };
+    const clipMetaMap = input.clipMetaMap || new Map();
+
+    let migratedScenes = 0;
+    let cleanedUnknownAccents = 0;
+    let flaggedUnverifiedKana = 0;
+
+    // 1. 迁移旧自定义句卡（使用确定性 ID 保证多次运行幂等不重复）
+    const existingSceneIds = new Set(next.scenes.map((s) => s.sceneId));
+    const existingClipIds = new Set(next.clips.map((c) => c.clipId));
+    const existingMatIds = new Set(next.materials.map((m) => m.materialId));
+
+    for (const sc of (customPack.scenes || [])) {
+      if (!sc || !sc.jp) continue;
+      const jp = String(sc.jp).trim();
+      const legacyKey = `sc:${jp}`;
+      const h = deterministicHash(`${sc.category || ''}|${jp}`);
+      const sceneId = `sc_leg_${h}`;
+      const clipId = `clip_leg_${h}`;
+      const materialId = `mat_leg_${h}`;
+
+      if (existingSceneIds.has(sceneId)) continue;
+
+      const legacyMeta = clipMetaMap instanceof Map ? clipMetaMap.get(legacyKey) : (clipMetaMap && clipMetaMap[legacyKey]);
+      const hasKanji = JP ? JP.containsKanji(jp) : /[\u4e00-\u9faf]/.test(jp);
+      let kana = String(sc.kana || '').trim();
+      let kanaStatus = 'unverified';
+
+      // 检测旧版删汉字导致的残缺假名
+      if (hasKanji) {
+        const strippedBug = jp.replace(/[^\u3040-\u30ffー]/g, '');
+        if (!kana || kana === jp || kana === strippedBug) {
+          kana = '';
+          flaggedUnverifiedKana++;
+        }
+      }
+
+      if (!existingMatIds.has(materialId)) {
+        next.materials.push({
+          materialId,
+          title: String(sc.category || '旧版收藏迁移'),
+          sourceType: 'legacy_v1',
+          audioType: legacyMeta ? 'user_import' : 'none',
+          sourceCredit: '从旧版句卡迁移',
+          license: '',
+          packId: '',
+          packVersion: '',
+          createdAt: (legacyMeta && legacyMeta.updatedAt) || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        existingMatIds.add(materialId);
+      }
+
+      if (legacyMeta && !existingClipIds.has(clipId)) {
+        next.clips.push({
+          clipId,
+          materialId,
+          startSec: 0,
+          endSec: Number(legacyMeta.durationSec) || 0,
+          durationSec: Number(legacyMeta.durationSec) || 0,
+          mimeType: legacyMeta.mimeType || 'audio/wav',
+          audioType: 'user_import',
+          storageStatus: 'persisted',
+          legacyClipKey: legacyKey,
+          audioUrl: '',
+          createdAt: legacyMeta.updatedAt || new Date().toISOString(),
+        });
+        existingClipIds.add(clipId);
+      }
+
+      next.scenes.push({
+        sceneId,
+        materialId,
+        clipId: legacyMeta ? clipId : '',
+        jp,
+        kana,
+        kanaStatus,
+        verifiedSpans: [],
+        romaji: String(sc.romaji || '').trim(),
+        zh: String(sc.zh || '').trim(),
+        notes: String(sc.tip || '').trim(),
+        category: String(sc.category || '旧版收藏'),
+        chunks: [],
+        bookmarked: true,
+        migratedFromLegacy: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      existingSceneIds.add(sceneId);
+      migratedScenes++;
+    }
+
+    // 2. 修复旧 customPack.pitch 中的历史查词伪 0 型（保留真实平板型）
+    const cleanedPitch = (customPack.pitch || []).map((p) => {
+      if (!p) return p;
+      const copy = Object.assign({}, p);
+      const isLegacyLookupPlaceholder =
+        copy.accent === 0 &&
+        (String(copy.group || '') === '查词收藏' || String(copy.note || '').includes('在线查词收入')) &&
+        copy.accentSource !== 'verified';
+      if (isLegacyLookupPlaceholder) {
+        copy.accent = null;
+        copy.accentSource = 'unknown';
+        cleanedUnknownAccents++;
+      } else if (copy.accent === 0 && !copy.accentSource) {
+        // 无法判断来源的历史 0 型：保留原值但提示复核
+        copy.accentSource = 'legacy_unverified';
+        copy.needsAccentReview = true;
+      }
+      return copy;
+    });
+
+    next.migrations = {
+      legacyV1Done: true,
+      migratedAt: next.migrations && next.migrations.migratedAt ? next.migrations.migratedAt : new Date().toISOString(),
+      stats: {
+        migratedScenes: ((next.migrations && next.migrations.stats && next.migrations.stats.migratedScenes) || 0) + migratedScenes,
+        cleanedUnknownAccents,
+        flaggedUnverifiedKana,
+      },
+    };
+
+    return {
+      state: next,
+      cleanedCustomPack: Object.assign({}, customPack, { pitch: cleanedPitch }),
+      migratedScenes,
+      cleanedUnknownAccents,
+      flaggedUnverifiedKana,
+    };
+  }
+
+  /**
+   * 个人完整数据备份与校验导入（明确区分于「导出内容包」）(A06)
+   */
+  function buildFullBackupPayload(state, audioEntriesBase64, prefs, customPack) {
+    const st = cloneState(state);
+    const clipsArr = Array.isArray(audioEntriesBase64) ? audioEntriesBase64 : [];
+    return {
+      format: 'shadow-pitch-lab-full-backup',
+      schemaVersion: SCHEMA_VERSION,
+      algorithmVersion: FSRS_LIB_VERSION,
+      exportedAt: new Date().toISOString(),
+      counts: {
+        materials: st.materials.length,
+        clips: st.clips.length,
+        scenes: st.scenes.length,
+        points: st.points.length,
+        cards: st.cards.length,
+        reviewLogs: st.reviewLogs.length,
+        shadowRecords: st.shadowRecords.length,
+        audioFiles: clipsArr.length,
+      },
+      prefs: prefs || {},
+      customPack: customPack || { pitch: [], verbs: [], scenes: [] },
+      state: st,
+      audioFiles: clipsArr,
+    };
+  }
+
+  function validateAndPreviewBackup(rawInput, currentState) {
+    let parsed;
+    try {
+      parsed = typeof rawInput === 'string' ? JSON.parse(rawInput) : rawInput;
+    } catch (_) {
+      return { ok: false, error: '备份文件不是合法的 JSON，已中止导入且未改动原库。' };
+    }
+    if (!parsed || typeof parsed !== 'object' || parsed.format !== 'shadow-pitch-lab-full-backup') {
+      return { ok: false, error: '这不是 ひとこと（Hitokoto）个人学习数据备份文件（若要导入词包请使用「导入内容包」）。' };
+    }
+    if (Number(parsed.schemaVersion) !== SCHEMA_VERSION) {
+      return { ok: false, error: `不支持的备份版本号：${parsed.schemaVersion}` };
+    }
+    const st = parsed.state;
+    if (!st || typeof st !== 'object' || !Array.isArray(st.scenes) || !Array.isArray(st.cards) || !Array.isArray(st.reviewLogs)) {
+      return { ok: false, error: '备份内容损坏：缺少必要的卡片或历史字段，原库未受影响。' };
+    }
+    const audioFiles = Array.isArray(parsed.audioFiles) ? parsed.audioFiles : [];
+    for (const af of audioFiles) {
+      if (!af || typeof af.key !== 'string' || typeof af.base64 !== 'string') {
+        return { ok: false, error: '备份中的音频条目结构损坏，已拒绝导入以保护原库。' };
+      }
+    }
+
+    const curCardIds = new Set(((currentState && currentState.cards) || []).map((c) => c.cardId));
+    const curSceneIds = new Set(((currentState && currentState.scenes) || []).map((s) => s.sceneId));
+    const conflictCards = st.cards.filter((c) => curCardIds.has(c.cardId)).length;
+    const conflictScenes = st.scenes.filter((s) => curSceneIds.has(s.sceneId)).length;
+
+    return {
+      ok: true,
+      preview: {
+        exportedAt: parsed.exportedAt || '',
+        algorithmVersion: parsed.algorithmVersion || FSRS_LIB_VERSION,
+        materials: (st.materials || []).length,
+        scenes: st.scenes.length,
+        points: (st.points || []).length,
+        cards: st.cards.length,
+        reviewLogs: st.reviewLogs.length,
+        effectiveLogs: st.reviewLogs.filter((l) => !l.undone).length,
+        undoneLogs: st.reviewLogs.filter((l) => l.undone).length,
+        audioFiles: audioFiles.length,
+        conflictCards,
+        conflictScenes,
+      },
+      payload: parsed,
+    };
+  }
+
+  return {
+    SCHEMA_VERSION,
+    FSRS_LIB_VERSION,
+    DEFAULT_RETENTION,
+    DEFAULT_DAILY_NEW_LIMIT,
+    DEFAULT_BATCH_SIZE,
+    RATING_LABELS,
+    createStableId,
+    deterministicHash,
+    createEmptyStudyState,
+    serializeFsrsCard,
+    hydrateFsrsCard,
+    getLocalDayKey,
+    addCollectionScene,
+    updateSceneItem,
+    unbookmarkScene,
+    getClipDeletionImpact,
+    findDuplicateCards,
+    appendExampleToPoint,
+    createReviewCard,
+    undoCreateCard,
+    countTodayNewLearned,
+    countTodayEffectiveReviews,
+    buildReviewQueue,
+    previewRatingIntervals,
+    rateReviewCard,
+    undoReviewLog,
+    appendShadowRecord,
+    detectCandidateExpressions,
+    computeHomeModel,
+    migrateLegacyV1Data,
+    buildFullBackupPayload,
+    validateAndPreviewBackup,
+  };
+});

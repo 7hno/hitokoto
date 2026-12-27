@@ -1,7 +1,10 @@
 /**
- * 语调叠影精听复读工坊：入门日语工坊与可无限扩容内容中心
- * 包含：五十音与错题加权刷题 / Pitch Accent 折线与送舞台跟读 / 动词活用与自测 /
- *       实用场景句卡 / 扩充库（手录新增、JSON热合并、AI造包Prompt、远程URL拉取、在线词典速查入库）
+ * 语调叠影精听复读工坊：v0.2 主应用协调层（四导航、首页五状态、双预设、FSRS 盲听复习、资料库与完整备份）
+ * 严格遵循：
+ * - 所有动态文本采用 textContent / DOM API，避免未转义 HTML 注入
+ * - 收藏、跟读表现、FSRS 回忆调度彻底分离
+ * - 未知声调保持 null（声调待确认），绝不伪造 0 型平板
+ * - 未核对假名绝不通过删汉字伪造，局部核对不自动确认整句
  */
 (function () {
   'use strict';
@@ -10,67 +13,117 @@
   const Demo = window.ShadowDemoSynth;
   const Core = window.ShadowPitchCore;
   const AudioStore = window.ShadowAudioStore;
+  const StudyCore = window.ShadowStudyCore;
+  const StudyStore = window.ShadowStudyStore;
+  if (!JP || !StudyCore || !StudyStore) return;
 
-  const MISS_KEY = 'shadow_jp_kana_miss_v1';
-  const CUSTOM_PACK_KEY = 'shadow_jp_custom_pack_v1';
-  const REMOTE_URL_KEY = 'shadow_jp_remote_pack_url_v1';
-  const SUBS_KEY = 'shadow_jp_remote_subs_v1';
-  const AUTO_SYNC_KEY = 'shadow_jp_auto_sync_v1';
+  const V02_PREF_KEY = 'shadow_pitch_lab_v02_prefs';
+  const MISS_KEY = 'shadow_pitch_lab_kana_miss_v1';
+  const CUSTOM_PACK_KEY = 'shadow_pitch_lab_jp_custom_pack_v1';
+  const SUBS_KEY = 'shadow_pitch_lab_jp_subs_v1';
+  const AUTO_SYNC_KEY = 'shadow_pitch_lab_jp_autosync_v1';
+  const REMOTE_URL_KEY = 'shadow_pitch_lab_jp_remote_url_v1';
+  const LEGACY_NOTES_KEY = 'shadow_pitch_lab_notes_v1';
 
   const st = {
-    activeSub: 'kana', // 'kana' | 'pitch' | 'verb' | 'scene' | 'packs'
+    mainView: 'home', // 'home' | 'listen' | 'review' | 'library'
+    libSubTab: 'collection', // 'collection' | 'explore' | 'tools' | 'backup'
+    toolSubTab: 'pitch', // 'pitch' | 'verb' | 'kana'
+
+    v02Prefs: loadV02Prefs(),
+    env: {
+      online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+      micPermission: 'unknown',
+    },
+
+    studyState: StudyCore.createEmptyStudyState(),
+    clipMetaMap: new Map(),
+
+    // 复习会话状态
+    reviewSession: {
+      activeQueueIds: [],
+      batchLimit: StudyCore.DEFAULT_BATCH_SIZE,
+      batchDone: 0,
+      flipped: false,
+      submitting: false,
+      currentRequestId: '',
+      pendingError: null,
+      retryPayload: null,
+      missingAudioCardId: '',
+    },
+
+    // 建卡弹窗上下文
+    cardDraft: null,
+    // 备份恢复预览上下文
+    pendingBackupPayload: null,
+    // 音频绑定目标
+    pendingBindTarget: null, // { type: 'scene'|'review_card', key, clipId, cardId }
+
+    // 既有查阅工具状态
     kanaGroup: 'seion',
     kanaScript: 'hira',
-    kanaQuizOpen: false,
-    kanaQuizMode: 'audio',
-    kanaQuizItem: null,
+    kanaQuizMode: false,
+    kanaQuizTarget: null,
     kanaQuizOptions: [],
-    kanaQuizAnswered: false,
-    kanaStreak: 0,
-    kanaTotal: 0,
-    kanaCorrect: 0,
+    kanaQuizScore: 0,
+    kanaQuizTotal: 0,
     kanaMissMap: loadJson(MISS_KEY, {}),
-    customPack: loadCustomPack(),
-    subscriptions: JP.normalizeSubscriptionList(loadJson(SUBS_KEY, [])),
-    autoSync: loadJson(AUTO_SYNC_KEY, true) !== false,
-    clipMetaMap: new Map(),
-    pendingClipKey: '',
-    pitchKana: 'はし',
+
+    pitchText: 'はし',
     pitchAccent: 2,
-    pitchLabel: '橋（桥梁）',
-    pitchNote: '2型尾高 LH(+L)，接助词「が」骤降；对比 0型平板「端」与 1型头高「箸」',
-    pitchQuery: '',
-    verbKana: 'のむ',
+    pitchSearch: '',
+
+    verbText: 'のむ',
     verbGroup: 'auto',
-    verbKanji: '飲む（喝）',
-    verbTip: '五段む结尾 → 拨音便「飲んで / 飲んだ」',
-    verbQuizOpen: false,
+    verbQuizMode: false,
     verbQuizQ: null,
-    verbQuizAnswered: false,
-    verbStreak: 0,
+    verbQuizScore: 0,
+    verbQuizTotal: 0,
+
     sceneCat: '全部',
     sceneQuery: '',
+
+    customPack: loadCustomPack(),
+    subscriptions: JP.normalizeSubscriptionList(loadJson(SUBS_KEY, [])),
+    autoSync: loadJson(AUTO_SYNC_KEY, true),
+    jaVoice: null,
   };
 
-  let synthAudioEl = new Audio();
-  let synthUrl = null;
-  let jaVoice = null;
+  let activeAudioPlayer = null;
+  let activeAudioUrl = null;
 
   function loadJson(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
+      if (raw == null) return fallback;
+      return JSON.parse(raw);
     } catch (_) {
       return fallback;
     }
   }
 
+  function loadV02Prefs() {
+    const raw = loadJson(V02_PREF_KEY, {});
+    return {
+      preset: raw.preset === 'experienced' ? 'experienced' : 'beginner',
+      dailyNewLimit: Number.isFinite(Number(raw.dailyNewLimit))
+        ? Math.max(0, Math.min(50, Math.trunc(Number(raw.dailyNewLimit))))
+        : StudyCore.DEFAULT_DAILY_NEW_LIMIT,
+      lastSession: raw.lastSession || null,
+    };
+  }
+
+  function saveV02Prefs() {
+    try { localStorage.setItem(V02_PREF_KEY, JSON.stringify(st.v02Prefs)); } catch (_) {}
+  }
+
   function loadCustomPack() {
     const raw = loadJson(CUSTOM_PACK_KEY, null);
+    if (!raw || typeof raw !== 'object') return { pitch: [], verbs: [], scenes: [] };
     return {
-      pitch: Array.isArray(raw && raw.pitch) ? raw.pitch : [],
-      verbs: Array.isArray(raw && raw.verbs) ? raw.verbs : [],
-      scenes: Array.isArray(raw && raw.scenes) ? raw.scenes : [],
+      pitch: Array.isArray(raw.pitch) ? raw.pitch : [],
+      verbs: Array.isArray(raw.verbs) ? raw.verbs : [],
+      scenes: Array.isArray(raw.scenes) ? raw.scenes : [],
     };
   }
 
@@ -83,110 +136,236 @@
   }
 
   function saveAutoSyncPref() {
-    try { localStorage.setItem(AUTO_SYNC_KEY, JSON.stringify(st.autoSync)); } catch (_) {}
+    try { localStorage.setItem(AUTO_SYNC_KEY, JSON.stringify(!!st.autoSync)); } catch (_) {}
   }
 
   function saveMissMap() {
     try { localStorage.setItem(MISS_KEY, JSON.stringify(st.kanaMissMap)); } catch (_) {}
   }
 
+  function toast(msg, action) {
+    if (window.ShadowAppBridge && window.ShadowAppBridge.showToast) {
+      window.ShadowAppBridge.showToast(msg, action);
+    }
+  }
+
+  function stopLocalPlayer() {
+    if (activeAudioPlayer) {
+      try { activeAudioPlayer.pause(); } catch (_) {}
+      activeAudioPlayer = null;
+    }
+    if (activeAudioUrl) {
+      URL.revokeObjectURL(activeAudioUrl);
+      activeAudioUrl = null;
+    }
+  }
+
   function playRealClipBlob(blob, rate) {
     if (!blob) return;
-    if (synthUrl) URL.revokeObjectURL(synthUrl);
-    synthUrl = URL.createObjectURL(blob);
-    synthAudioEl.pause();
-    synthAudioEl.src = synthUrl;
-    synthAudioEl.playbackRate = rate || 1;
-    if ('preservesPitch' in synthAudioEl) synthAudioEl.preservesPitch = true;
-    if ('webkitPreservesPitch' in synthAudioEl) synthAudioEl.webkitPreservesPitch = true;
-    if ('mozPreservesPitch' in synthAudioEl) synthAudioEl.mozPreservesPitch = true;
-    synthAudioEl.currentTime = 0;
-    synthAudioEl.play().catch(() => {});
+    stopLocalPlayer();
+    const url = URL.createObjectURL(blob);
+    const a = new Audio(url);
+    a.playbackRate = rate || 1.0;
+    if ('preservesPitch' in a) a.preservesPitch = true;
+    if ('webkitPreservesPitch' in a) a.webkitPreservesPitch = true;
+    if ('mozPreservesPitch' in a) a.mozPreservesPitch = true;
+    activeAudioPlayer = a;
+    activeAudioUrl = url;
+    a.onended = () => {
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url);
+        activeAudioUrl = null;
+        activeAudioPlayer = null;
+      }
+    };
+    a.play().catch(() => toast('音频播放被浏览器拦截，请再点击一次播放'));
   }
 
-  async function measureAudioDuration(blob) {
-    return new Promise((resolve) => {
-      const url = URL.createObjectURL(blob);
-      const a = new Audio();
-      const done = (dur) => { URL.revokeObjectURL(url); resolve(Number.isFinite(dur) ? dur : 0); };
-      a.onloadedmetadata = () => done(a.duration);
-      a.onerror = () => done(0);
-      a.src = url;
-    });
-  }
-
-  // 获取合并后的全量动态词库（自定义优先展示在最前面！）
   function getAllPitchLexicon() { return [...st.customPack.pitch, ...JP.PITCH_LEXICON]; }
   function getAllVerbs() { return [...st.customPack.verbs, ...JP.BUILTIN_VERBS]; }
   function getAllScenes() { return [...st.customPack.scenes, ...JP.JP_SCENES]; }
 
-  // ==================== 日语语音朗读 ====================
   function refreshJaVoice() {
-    if (!('speechSynthesis' in window)) return;
-    const list = window.speechSynthesis.getVoices() || [];
-    jaVoice = list.find((v) => /ja[-_]JP/i.test(v.lang)) || list.find((v) => /^ja/i.test(v.lang)) || null;
-  }
-  if ('speechSynthesis' in window) {
-    refreshJaVoice();
-    window.speechSynthesis.onvoiceschanged = refreshJaVoice;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const voices = window.speechSynthesis.getVoices() || [];
+    st.jaVoice =
+      voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ja') && /kyoko|otoya|nanami|haruka|google/i.test(v.name)) ||
+      voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ja')) ||
+      null;
   }
 
   function speakJp(text, rate) {
-    if (!text) return false;
-    if ('speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-        const utt = new SpeechSynthesisUtterance(text);
-        utt.lang = 'ja-JP';
-        utt.rate = rate || 0.95;
-        if (jaVoice) utt.voice = jaVoice;
-        window.speechSynthesis.speak(utt);
-        return true;
-      } catch (_) {}
+    if (!text) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      toast('当前浏览器不支持朗读，请使用真实原声或拍调合成');
+      return;
     }
-    return false;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'ja-JP';
+      u.rate = rate || 0.92;
+      if (!st.jaVoice) refreshJaVoice();
+      if (st.jaVoice) u.voice = st.jaVoice;
+      window.speechSynthesis.speak(u);
+    } catch (_) {
+      toast('语音播报暂不可用');
+    }
   }
 
   function playSynthesizedPitch(label, morae, levels, particleLevel) {
+    if (!Demo || !Core || !morae || morae.length === 0) return;
     const pack = Demo.buildCustomPitchPractice(label, morae, levels, particleLevel, '');
     const wav = Core.encodeWav16(pack.samples, pack.sampleRate);
-    if (synthUrl) URL.revokeObjectURL(synthUrl);
-    synthUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
-    synthAudioEl.pause();
-    synthAudioEl.src = synthUrl;
-    synthAudioEl.currentTime = 0;
-    synthAudioEl.play().catch(() => {});
+    playRealClipBlob(new Blob([wav], { type: 'audio/wav' }), 1.0);
   }
 
-  function toast(msg) {
-    if (window.ShadowAppBridge && window.ShadowAppBridge.showToast) {
-      window.ShadowAppBridge.showToast(msg);
-    }
+  function synthesizeExampleWavBlob(ex) {
+    if (!Demo || !Core || !ex) return null;
+    const kanaStr = (ex.pitchKana || ex.kana || '').replace(/[、。！？!?\s]/g, '').slice(0, 14);
+    const morae = JP.splitMorae(kanaStr);
+    if (morae.length === 0) return null;
+    const levels = morae.map((_, i) => (i === 0 ? 'L' : (i < Math.max(2, Math.floor(morae.length * 0.65)) ? 'H' : 'L')));
+    const pack = Demo.buildCustomPitchPractice(ex.title || '示例', morae, levels, null, ex.tip || '');
+    const wav = Core.encodeWav16(pack.samples, pack.sampleRate);
+    return new Blob([wav], { type: 'audio/wav' });
   }
 
   function copyText(txt, okMsg) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(txt).then(() => toast(okMsg || '已复制'), () => {});
+      navigator.clipboard.writeText(txt).then(() => toast(okMsg), () => fallbackCopy(txt, okMsg));
+    } else {
+      fallbackCopy(txt, okMsg);
     }
+  }
+
+  function fallbackCopy(txt, okMsg) {
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); toast(okMsg); } catch (_) { toast('复制失败，请手动复制'); }
+    document.body.removeChild(ta);
+  }
+
+  function downloadJson(obj, filename) {
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error('音频编码失败'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function base64ToBlob(b64, mimeType) {
+    const bin = atob(b64);
+    const len = bin.length;
+    const arr = new Uint8Array(len);
+    for (let i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: mimeType || 'audio/wav' });
   }
 
   // ==================== DOM 引用 ====================
   const el = {
-    viewSwitchStage: document.getElementById('view-switch-stage'),
-    viewSwitchJp: document.getElementById('view-switch-jp'),
-    theaterStage: document.getElementById('theater-stage'),
-    jpWorkshop: document.getElementById('jp-workshop'),
-    subTabs: document.getElementById('jp-sub-tabs'),
-    paneKana: document.getElementById('jp-pane-kana'),
-    panePitch: document.getElementById('jp-pane-pitch'),
-    paneVerb: document.getElementById('jp-pane-verb'),
-    paneScene: document.getElementById('jp-pane-scene'),
-    panePacks: document.getElementById('jp-pane-packs'),
+    desktopMainNav: document.getElementById('desktop-main-nav'),
+    mobileBottomNav: document.getElementById('mobile-bottom-nav'),
+    navDueDesktop: document.getElementById('nav-due-badge-desktop'),
+    navDueMobile: document.getElementById('nav-due-badge-mobile'),
 
+    viewHome: document.getElementById('view-home'),
+    viewListen: document.getElementById('theater-stage'),
+    viewReview: document.getElementById('view-review'),
+    viewLibrary: document.getElementById('jp-workshop'),
+
+    // 首页
+    homeEnvNotices: document.getElementById('home-env-notices'),
+    homeModeTag: document.getElementById('home-mode-tag'),
+    homeHeroTitle: document.getElementById('home-hero-title'),
+    homeHeroDesc: document.getElementById('home-hero-desc'),
+    btnHomePrimary: document.getElementById('btn-home-primary'),
+    btnHomeResume: document.getElementById('btn-home-resume'),
+    btnHomeImport: document.getElementById('btn-home-import'),
+    btnHomeExamples: document.getElementById('btn-home-examples'),
+    presetSelector: document.getElementById('preset-selector'),
+    homeStatDue: document.getElementById('home-stat-due'),
+    homeStatNew: document.getElementById('home-stat-new'),
+    homeStatClips: document.getElementById('home-stat-clips'),
+    homeExampleList: document.getElementById('home-example-list'),
+
+    // 复习视图
+    reviewQueuePill: document.getElementById('review-queue-pill'),
+    inputDailyNewLimit: document.getElementById('input-daily-new-limit'),
+    btnReviewUndo: document.getElementById('btn-review-undo'),
+    reviewErrorBanner: document.getElementById('review-error-banner'),
+    reviewStageBody: document.getElementById('review-stage-body'),
+
+    // 资料库子导航与各分区
+    subTabs: document.getElementById('jp-sub-tabs'),
+    panes: {
+      collection: document.getElementById('jp-pane-collection'),
+      explore: document.getElementById('jp-pane-explore'),
+      tools: document.getElementById('jp-pane-tools'),
+      backup: document.getElementById('jp-pane-backup'),
+    },
+    collectionSummaryBanner: document.getElementById('collection-summary-banner'),
+    collectionScenesList: document.getElementById('collection-scenes-list'),
+    collectionCardsMeta: document.getElementById('collection-cards-meta'),
+    collectionCardsList: document.getElementById('collection-cards-list'),
+
+    libraryCuratedList: document.getElementById('library-curated-list'),
+    packStats: document.getElementById('jp-pack-stats'),
+    dictQuery: document.getElementById('jp-dict-query'),
+    btnDictLookup: document.getElementById('btn-dict-lookup'),
+    dictResults: document.getElementById('jp-dict-results'),
+
+    sceneCatBar: document.getElementById('jp-scene-cats'),
+    sceneSearch: document.getElementById('jp-scene-search'),
+    sceneListWrap: document.getElementById('jp-scene-list'),
+    btnExportJpCsv: document.getElementById('btn-export-jp-csv'),
+
+    packJsonInput: document.getElementById('jp-pack-json-input'),
+    btnCopyAiPrompt: document.getElementById('btn-copy-ai-prompt'),
+    btnImportPackFile: document.getElementById('btn-import-pack-file'),
+    fileImportPack: document.getElementById('file-import-pack'),
+    fileSceneAudio: document.getElementById('file-scene-audio'),
+    fileImportBackup: document.getElementById('file-import-backup'),
+    btnMergePackText: document.getElementById('btn-merge-pack-text'),
+    btnExportCustomPack: document.getElementById('btn-export-custom-pack'),
+    btnClearCustomPack: document.getElementById('btn-clear-custom-pack'),
+    builtinPacksRow: document.getElementById('jp-builtin-packs'),
+    remoteUrlInput: document.getElementById('jp-remote-url'),
+    btnFetchRemote: document.getElementById('btn-fetch-remote-pack'),
+    btnSyncAllSubs: document.getElementById('btn-sync-all-subs'),
+    btnToggleAutoSync: document.getElementById('btn-toggle-auto-sync'),
+    subList: document.getElementById('jp-sub-list'),
+
+    // 查阅工具
+    toolsSubTabs: document.getElementById('tools-sub-tabs'),
+    toolPanes: {
+      pitch: document.getElementById('tool-pane-pitch'),
+      verb: document.getElementById('tool-pane-verb'),
+      kana: document.getElementById('tool-pane-kana'),
+    },
     kanaGroupSeg: document.getElementById('kana-group-seg'),
     kanaScriptSeg: document.getElementById('kana-script-seg'),
-    btnKanaQuizToggle: document.getElementById('btn-kana-quiz-toggle'),
-    kanaInfoBanner: document.getElementById('kana-info-banner'),
+    btnKanaQuiz: document.getElementById('btn-kana-quiz-toggle'),
+    kanaInfo: document.getElementById('kana-info-banner'),
     kanaGridWrap: document.getElementById('kana-grid-wrap'),
     kanaQuizWrap: document.getElementById('kana-quiz-wrap'),
 
@@ -194,8 +373,8 @@
     pitchAccentBar: document.getElementById('jp-pitch-accent-bar'),
     pitchTypeTitle: document.getElementById('jp-pitch-type-title'),
     pitchSvgBox: document.getElementById('jp-pitch-svg-box'),
-    pitchNoteText: document.getElementById('jp-pitch-note'),
-    btnPitchPlaySynth: document.getElementById('btn-pitch-play-synth'),
+    pitchNote: document.getElementById('jp-pitch-note'),
+    btnPitchSynth: document.getElementById('btn-pitch-play-synth'),
     btnPitchSpeak: document.getElementById('btn-pitch-speak'),
     btnPitchSendStage: document.getElementById('btn-pitch-send-stage'),
     pitchSearch: document.getElementById('jp-pitch-search'),
@@ -203,481 +382,1924 @@
 
     verbInput: document.getElementById('jp-verb-input'),
     verbGroupSelect: document.getElementById('jp-verb-group'),
-    btnVerbQuizToggle: document.getElementById('btn-verb-quiz-toggle'),
+    btnVerbQuiz: document.getElementById('btn-verb-quiz-toggle'),
     verbStudyWrap: document.getElementById('jp-verb-study-wrap'),
-    verbMetaLine: document.getElementById('jp-verb-meta'),
+    verbMeta: document.getElementById('jp-verb-meta'),
     verbFormsGrid: document.getElementById('jp-verb-forms'),
     verbPresetsWrap: document.getElementById('jp-verb-presets'),
     verbQuizWrap: document.getElementById('jp-verb-quiz'),
 
-    sceneCatBar: document.getElementById('jp-scene-cats'),
-    sceneSearch: document.getElementById('jp-scene-search'),
-    btnExportJpCsv: document.getElementById('btn-export-jp-csv'),
-    sceneListWrap: document.getElementById('jp-scene-list'),
+    // 备份与迁移
+    backupStatusSummary: document.getElementById('backup-status-summary'),
+    btnExportFullBackup: document.getElementById('btn-export-full-backup'),
+    btnImportFullBackup: document.getElementById('btn-import-full-backup'),
+    migrationStatusBox: document.getElementById('migration-status-box'),
+    btnRunMigrationCheck: document.getElementById('btn-run-migration-check'),
+    btnVerifyStorageHealth: document.getElementById('btn-verify-storage-health'),
 
-    // 扩充库与热更新 DOM
-    packStats: document.getElementById('jp-pack-stats'),
-    dictQuery: document.getElementById('jp-dict-query'),
-    btnDictLookup: document.getElementById('btn-dict-lookup'),
-    dictResults: document.getElementById('jp-dict-results'),
-    addKindSeg: document.getElementById('add-kind-seg'),
-    formAddScene: document.getElementById('form-add-scene'),
-    formAddPitch: document.getElementById('form-add-pitch'),
-    formAddVerb: document.getElementById('form-add-verb'),
-    addScJp: document.getElementById('add-sc-jp'),
-    addScKana: document.getElementById('add-sc-kana'),
-    addScZh: document.getElementById('add-sc-zh'),
-    addScCat: document.getElementById('add-sc-cat'),
-    addScTip: document.getElementById('add-sc-tip'),
-    addPaKanji: document.getElementById('add-pa-kanji'),
-    addPaKana: document.getElementById('add-pa-kana'),
-    addPaAccent: document.getElementById('add-pa-accent'),
-    addPaMeaning: document.getElementById('add-pa-meaning'),
-    addVbKanji: document.getElementById('add-vb-kanji'),
-    addVbKana: document.getElementById('add-vb-kana'),
-    addVbGroup: document.getElementById('add-vb-group'),
-    addVbMeaning: document.getElementById('add-vb-meaning'),
-    btnCopyAiPrompt: document.getElementById('btn-copy-ai-prompt'),
-    btnImportPackFile: document.getElementById('btn-import-pack-file'),
-    fileImportPack: document.getElementById('file-import-pack'),
-    fileSceneAudio: document.getElementById('file-scene-audio'),
-    packJsonInput: document.getElementById('jp-pack-json-input'),
-    btnMergePackText: document.getElementById('btn-merge-pack-text'),
-    btnExportCustomPack: document.getElementById('btn-export-custom-pack'),
-    btnClearCustomPack: document.getElementById('btn-clear-custom-pack'),
-    builtinPacksWrap: document.getElementById('jp-builtin-packs'),
-    remoteUrlInput: document.getElementById('jp-remote-url'),
-    btnFetchRemotePack: document.getElementById('btn-fetch-remote-pack'),
-    btnSyncAllSubs: document.getElementById('btn-sync-all-subs'),
-    btnToggleAutoSync: document.getElementById('btn-toggle-auto-sync'),
-    subListWrap: document.getElementById('jp-sub-list'),
+    // 建卡模态框
+    cardModal: document.getElementById('card-modal'),
+    btnCloseCardModal: document.getElementById('btn-close-card-modal'),
+    btnCmCancel: document.getElementById('btn-cm-cancel'),
+    cmSourceInfo: document.getElementById('cm-source-info'),
+    cmCandidatesWrap: document.getElementById('cm-candidates-wrap'),
+    cmCandidatesList: document.getElementById('cm-candidates-list'),
+    cmDupAlert: document.getElementById('cm-dup-alert'),
+    formCreateCard: document.getElementById('form-create-card'),
+    cmTarget: document.getElementById('cm-target'),
+    cmPrompt: document.getElementById('cm-prompt'),
+    cmAnswer: document.getElementById('cm-answer'),
+    cmContrast: document.getElementById('cm-contrast'),
+    cmPreviewFront: document.getElementById('cm-preview-front'),
+
+    // 备份预览模态框
+    backupModal: document.getElementById('backup-modal'),
+    btnCloseBackupModal: document.getElementById('btn-close-backup-modal'),
+    backupPreviewContent: document.getElementById('backup-preview-content'),
+    btnConfirmRestoreBackup: document.getElementById('btn-confirm-restore-backup'),
+    btnCancelRestoreBackup: document.getElementById('btn-cancel-restore-backup'),
   };
 
-  if (!el.jpWorkshop) return;
+  // ==================== 导航与角标 ====================
+  function updateDueBadges() {
+    const q = StudyCore.buildReviewQueue(st.studyState, new Date(), {
+      dailyNewLimit: st.v02Prefs.dailyNewLimit,
+      batchSize: StudyCore.DEFAULT_BATCH_SIZE,
+    });
+    const count = q.totalEligible;
+    [el.navDueDesktop, el.navDueMobile].forEach((b) => {
+      if (!b) return;
+      if (count > 0) {
+        b.hidden = false;
+        b.textContent = String(count);
+      } else {
+        b.hidden = true;
+      }
+    });
+  }
 
-  // ==================== 顶层视图与子模块切换 ====================
   function setMainView(view) {
-    const isJp = view === 'jp';
-    el.theaterStage.hidden = isJp;
-    el.jpWorkshop.hidden = !isJp;
-    el.viewSwitchStage.classList.toggle('is-active', !isJp);
-    el.viewSwitchJp.classList.toggle('is-active', isJp);
-    if (!isJp && window.ShadowAppBridge && window.ShadowAppBridge.redraw) {
-      requestAnimationFrame(window.ShadowAppBridge.redraw);
+    const nextView = ['home', 'listen', 'review', 'library'].includes(view) ? view : 'home';
+    if (st.mainView === 'listen' && nextView !== 'listen') {
+      if (window.ShadowAppBridge && window.ShadowAppBridge.stopAllActivity) {
+        window.ShadowAppBridge.stopAllActivity();
+      }
+    }
+    if (st.mainView === 'review' && nextView !== 'review') {
+      stopLocalPlayer();
+    }
+
+    st.mainView = nextView;
+    el.viewHome.hidden = nextView !== 'home';
+    el.viewListen.hidden = nextView !== 'listen';
+    el.viewReview.hidden = nextView !== 'review';
+    el.viewLibrary.hidden = nextView !== 'library';
+
+    document.querySelectorAll('.listen-only-ctl').forEach((node) => {
+      node.hidden = nextView !== 'listen';
+    });
+
+    [el.desktopMainNav, el.mobileBottomNav].forEach((nav) => {
+      if (!nav) return;
+      nav.querySelectorAll('[data-nav]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.getAttribute('data-nav') === nextView);
+      });
+    });
+
+    if (nextView === 'home') {
+      renderHome();
+    } else if (nextView === 'listen') {
+      if (window.ShadowAppBridge && window.ShadowAppBridge.redraw) {
+        requestAnimationFrame(() => window.ShadowAppBridge.redraw());
+      }
+    } else if (nextView === 'review') {
+      prepareReviewSession(false);
+      renderReview();
+    } else if (nextView === 'library') {
+      refreshLibraryViews();
+    }
+    updateDueBadges();
+  }
+
+  function setLibSubTab(sub) {
+    st.libSubTab = sub;
+    Object.keys(el.panes).forEach((k) => {
+      if (el.panes[k]) el.panes[k].hidden = k !== sub;
+    });
+    el.subTabs.querySelectorAll('[data-jp-sub]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-jp-sub') === sub);
+    });
+    refreshLibraryViews();
+  }
+
+  function setToolSubTab(sub) {
+    st.toolSubTab = sub;
+    Object.keys(el.toolPanes).forEach((k) => {
+      if (el.toolPanes[k]) el.toolPanes[k].hidden = k !== sub;
+    });
+    el.toolsSubTabs.querySelectorAll('[data-tool-sub]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-tool-sub') === sub);
+    });
+    if (sub === 'pitch') renderPitchSection();
+    if (sub === 'verb') renderVerbSection();
+    if (sub === 'kana') renderKanaSection();
+  }
+
+  // ==================== 首页渲染（5 状态 + 双预设） ====================
+  function renderHome() {
+    const model = StudyCore.computeHomeModel(st.studyState, st.v02Prefs, st.env, new Date());
+
+    // 环境受限提示（离线/麦克风被拒）
+    el.homeEnvNotices.textContent = '';
+    if (model.notices.length > 0) {
+      el.homeEnvNotices.hidden = false;
+      model.notices.forEach((msg) => {
+        const div = document.createElement('div');
+        div.className = 'env-notice-item';
+        div.textContent = msg;
+        el.homeEnvNotices.appendChild(div);
+      });
+    } else {
+      el.homeEnvNotices.hidden = true;
+    }
+
+    const modeLabels = {
+      first_open: '首次体验',
+      due_ready: '今日盲听就绪',
+      review_done: '本轮盲听已完成',
+      no_recent: '选择下一步',
+    };
+    el.homeModeTag.textContent = modeLabels[model.mode] || '准备开始';
+
+    if (model.mode === 'due_ready') {
+      el.homeHeroTitle.textContent = `当前有 ${model.queueInfo.totalEligible} 张卡片可练`;
+    } else if (model.mode === 'review_done') {
+      el.homeHeroTitle.textContent = `继续「${(model.lastSession && model.lastSession.title) || '上次精听'}」`;
+    } else if (model.mode === 'no_recent') {
+      el.homeHeroTitle.textContent = '挑一句喜欢的日语开始';
+    } else {
+      el.homeHeroTitle.textContent = '先听懂第一句，再决定要记什么';
+    }
+    el.homeHeroDesc.textContent = model.secondaryHint;
+    el.btnHomePrimary.textContent = model.primaryLabel;
+    el.btnHomePrimary.dataset.action = model.primaryAction;
+
+    // 次按钮：若主操作不是继续精听但存在最近记录，同屏保留「继续上次精听」
+    el.btnHomeResume.hidden = !(model.hasRecent && model.primaryAction !== 'resume_listen');
+
+    // 预设激活态
+    el.presetSelector.querySelectorAll('[data-preset]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-preset') === st.v02Prefs.preset);
+    });
+
+    // 状态摘要
+    const q = model.queueInfo;
+    el.homeStatDue.textContent = String(q.dueCount);
+    el.homeStatNew.textContent = `${q.todayNewLearned} / ${q.dailyNewLimit}`;
+    el.homeStatClips.textContent = String((st.studyState.scenes || []).filter((s) => s.bookmarked).length);
+
+    renderCuratedExampleList(el.homeExampleList, 3);
+    updateDueBadges();
+  }
+
+  function renderCuratedExampleList(container, limit) {
+    if (!container) return;
+    container.textContent = '';
+    const list = (JP.CURATED_V02_EXAMPLES || []).slice(0, limit || 99);
+    list.forEach((ex) => {
+      const row = document.createElement('div');
+      row.className = 'v02-example-row';
+
+      const main = document.createElement('div');
+      main.className = 'v02-example-main';
+
+      const top = document.createElement('div');
+      top.className = 'v02-example-top';
+      const intentTag = document.createElement('span');
+      intentTag.className = 'scene-cat-tag';
+      intentTag.textContent = ex.intent;
+      const origin = document.createElement('span');
+      origin.className = 'origin-tag ' + (ex.audioType === 'real_human' ? 'is-human' : 'is-synth');
+      origin.textContent = ex.audioType === 'real_human' ? '真人示例' : '临时合成示范';
+      top.append(intentTag, origin);
+
+      const jpLine = document.createElement('div');
+      jpLine.className = 'v02-example-jp';
+      jpLine.textContent = ex.jp;
+
+      const zhLine = document.createElement('div');
+      zhLine.className = 'v02-example-zh';
+      zhLine.textContent = ex.zh;
+
+      const licLine = document.createElement('div');
+      licLine.className = 'v02-example-license';
+      licLine.textContent = `${ex.sourceCredit} / ${ex.license}`;
+
+      main.append(top, jpLine, zhLine, licLine);
+
+      const act = document.createElement('div');
+      act.className = 'sub-group';
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'pill-btn is-coral';
+      openBtn.textContent = '进入精听';
+      openBtn.addEventListener('click', () => openCuratedExampleInStage(ex, true));
+
+      act.appendChild(openBtn);
+      row.append(main, act);
+      container.appendChild(row);
+    });
+  }
+
+  async function openCuratedExampleInStage(ex, autoPlay) {
+    if (!ex || !window.ShadowAppBridge || !window.ShadowAppBridge.loadCuratedExample) return;
+    let realBlob = null;
+    if (AudioStore) {
+      const rec = await AudioStore.getClip(ex.clipId);
+      if (rec && rec.blob) realBlob = rec.blob;
+    }
+    setMainView('listen');
+    await window.ShadowAppBridge.loadCuratedExample(ex, { autoPlay: !!autoPlay, realBlob });
+  }
+
+  async function resumeLastListenSession() {
+    const last = st.v02Prefs.lastSession;
+    if (!last) {
+      await openCuratedExampleInStage(JP.CURATED_V02_EXAMPLES[0], false);
+      return;
+    }
+    if (last.exampleId) {
+      const ex = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.materialId === last.exampleId);
+      if (ex) {
+        await openCuratedExampleInStage(ex, false);
+        return;
+      }
+    }
+    if (last.sceneId) {
+      const sc = (st.studyState.scenes || []).find((s) => s.sceneId === last.sceneId);
+      if (sc) {
+        await openSceneInListenStage(sc, false);
+        return;
+      }
+    }
+    setMainView('listen');
+  }
+
+  async function openSceneInListenStage(scene, autoPlay) {
+    if (!scene) return;
+    const clip = (st.studyState.clips || []).find((c) => c.clipId === scene.clipId);
+    const fallbacks = [];
+    if (clip && clip.legacyClipKey) fallbacks.push(clip.legacyClipKey);
+    const oldKey = JP.makeSceneClipKey(scene);
+    if (oldKey) fallbacks.push(oldKey);
+
+    let blob = null;
+    if (AudioStore && (scene.clipId || fallbacks.length > 0)) {
+      const rec = await AudioStore.getClip(scene.clipId, fallbacks);
+      if (rec && rec.blob) blob = rec.blob;
+    }
+    if (!blob) {
+      const curEx = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.sceneId === scene.sceneId || e.jp === scene.jp);
+      if (curEx) {
+        await openCuratedExampleInStage(curEx, autoPlay);
+        return;
+      }
+      toast('未找到该片段的本机音频，请先重新关联音频文件');
+      return;
+    }
+    const mat = (st.studyState.materials || []).find((m) => m.materialId === scene.materialId);
+    setMainView('listen');
+    await window.ShadowAppBridge.loadRealAudioClip({
+      clipId: scene.clipId,
+      sceneId: scene.sceneId,
+      materialId: scene.materialId,
+      title: (mat && mat.title) || scene.category || '本机原声片段',
+      audioType: (clip && clip.audioType) || 'user_import',
+      sourceCredit: (mat && mat.sourceCredit) || '本机保存的原声切片',
+      note: `${scene.jp}${scene.zh ? `\n${scene.zh}` : ''}`,
+      hint: scene.notes || '已载入本机原声切片',
+      blob,
+      autoPlay: !!autoPlay,
+    });
+  }
+
+  // ==================== P0-2 仅收藏原声片段（真实落盘反馈，不自动建复习卡） ====================
+  async function bookmarkStageClip(payload) {
+    if (!payload || !payload.wavBlob) {
+      toast('仅存在文字、缺少有效音频，无法保存音频切片');
+      return null;
+    }
+    const parsed = JP.splitStageNoteToScene(payload.note, payload.hint, payload.sourceTitle);
+    const clipId = StudyCore.createStableId('clip');
+    const saveRes = await AudioStore.saveClip(clipId, payload.wavBlob, {
+      fileName: `${payload.sourceTitle || 'clip'}.wav`,
+      durationSec: payload.durationSec || 0,
+      mimeType: 'audio/wav',
+      audioType: payload.audioType || 'user_import',
+    });
+
+    if (saveRes.meta) st.clipMetaMap.set(clipId, saveRes.meta);
+
+    const ex = payload.example || null;
+    const addRes = StudyCore.addCollectionScene(st.studyState, {
+      materialId: StudyCore.createStableId('mat'),
+      clipId,
+      title: payload.sourceTitle || '个人精听素材',
+      sourceType: ex ? 'curated_demo' : 'user_import',
+      audioType: payload.audioType || 'user_import',
+      sourceCredit: payload.sourceCredit || '',
+      license: payload.license || '',
+      startSec: payload.startSec || 0,
+      endSec: payload.endSec || payload.durationSec || 0,
+      durationSec: payload.durationSec || 0,
+      storageStatus: saveRes.status,
+      jp: parsed.jp,
+      kana: ex && ex.jp === parsed.jp ? ex.kana : parsed.kana,
+      kanaStatus: ex && ex.jp === parsed.jp ? ex.kanaStatus : 'unverified',
+      romaji: ex && ex.jp === parsed.jp ? ex.romaji : '',
+      zh: parsed.zh,
+      notes: payload.hint || '',
+      category: payload.sourceTitle || '我的收藏',
+      chunks: ex && ex.jp === parsed.jp ? ex.chunks : [],
+      bookmarked: true,
+    });
+
+    const commitRes = await StudyStore.commitState(addRes.state);
+    if (commitRes.ok) {
+      st.studyState = addRes.state;
+      renderHome();
+      if (st.mainView === 'library') renderCollectionPane();
+    }
+
+    if (saveRes.status === 'persisted' && commitRes.persisted) {
+      toast('已保存到本机收藏（未自动加入复习队列）');
+    } else if (saveRes.status === 'uncertain' || commitRes.status === 'uncertain') {
+      toast('保存待确认（写入超时），请核对后再重试', {
+        label: '核对本机状态',
+        onClick: async () => {
+          const check = await AudioStore.verifyClipPersisted(clipId);
+          toast(check.persisted ? '核对结果：音频已落盘到本机' : '核对结果：尚未确认落盘，可重新收藏或导出 WAV');
+        },
+      });
+    } else {
+      const why = saveRes.reason === 'quota_exceeded' ? '本机存储空间不足' : '本机数据库不可用';
+      toast(`仅本次可用（${why}），请重试或先导出 WAV`);
+    }
+
+    return {
+      sceneId: addRes.scene.sceneId,
+      clipId,
+      materialId: addRes.material.materialId,
+      saveRes,
+      commitRes,
+    };
+  }
+
+  // ==================== 选点加入复习抽屉（预览、查重、默认建 1 张、可撤销） ====================
+  function openCreateCardFromStage(payload) {
+    if (!payload) return;
+    const parsed = JP.splitStageNoteToScene(payload.note, payload.hint, payload.sourceTitle);
+    const ex = payload.example || null;
+    st.cardDraft = {
+      payload,
+      parsed,
+      example: ex,
+      sceneId: payload.existingSceneId || '',
+      clipId: payload.existingClipId || '',
+      materialId: payload.existingMaterialId || '',
+      allowDuplicateNewSense: false,
+    };
+
+    el.cmSourceInfo.textContent = `出处：${payload.sourceTitle || '当前精听'} / 原句：${parsed.jp}`;
+
+    // 合并示例词块与自动探测候选表达
+    const candidates = [];
+    const seenText = new Set();
+    if (ex && Array.isArray(ex.chunks)) {
+      ex.chunks.forEach((ck) => {
+        if (!seenText.has(ck.text)) {
+          seenText.add(ck.text);
+          candidates.push({
+            text: ck.text,
+            role: ck.role || '示例词块',
+            prompt: ck.prompt,
+            answer: ck.answer,
+            contrast: ck.contrast || '',
+            reading: ck.reading || '',
+            accent: ck.accent,
+          });
+        }
+      });
+    }
+    const autoHits = StudyCore.detectCandidateExpressions(parsed.jp);
+    autoHits.forEach((h) => {
+      if (!seenText.has(h.text)) {
+        seenText.add(h.text);
+        candidates.push({
+          text: h.text,
+          role: h.role,
+          prompt: `听原声，回忆「${h.text}」在这句话里表达什么意思或用法？`,
+          answer: `${h.text}：${h.note}`,
+          contrast: '',
+          reading: '',
+          accent: null,
+        });
+      }
+    });
+
+    el.cmCandidatesList.textContent = '';
+    if (candidates.length > 0) {
+      el.cmCandidatesWrap.hidden = false;
+      candidates.forEach((c) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mini-pill';
+        btn.textContent = `${c.text}（${c.role}）`;
+        btn.addEventListener('click', () => fillCardModalFields(c));
+        el.cmCandidatesList.appendChild(btn);
+      });
+    } else {
+      el.cmCandidatesWrap.hidden = true;
+    }
+
+    if (payload.prefillChunk) {
+      fillCardModalFields(payload.prefillChunk);
+    } else if (payload.selectedText) {
+      fillCardModalFields({
+        text: payload.selectedText,
+        prompt: `听原声，回忆「${payload.selectedText}」在这句话里的意思或作用。`,
+        answer: `${payload.selectedText}：${parsed.zh || ''}`,
+        contrast: '',
+      });
+    } else if (candidates.length > 0) {
+      fillCardModalFields(candidates[0]);
+    } else {
+      el.cmTarget.value = '';
+      el.cmPrompt.value = '听原声，说出这句话里最关键的意思或转折。';
+      el.cmAnswer.value = parsed.zh || '';
+      el.cmContrast.value = '';
+    }
+
+    updateCardModalPreviewAndDup();
+    el.cardModal.hidden = false;
+  }
+
+  function fillCardModalFields(c) {
+    el.cmTarget.value = c.text || '';
+    el.cmPrompt.value = c.prompt || `听原声，回忆「${c.text}」在这句话里的含义。`;
+    el.cmAnswer.value = c.answer || c.meaning || '';
+    el.cmContrast.value = c.contrast || '';
+    if (st.cardDraft) {
+      st.cardDraft.reading = c.reading || '';
+      st.cardDraft.accent = c.accent !== undefined ? c.accent : null;
+      st.cardDraft.allowDuplicateNewSense = false;
+    }
+    updateCardModalPreviewAndDup();
+  }
+
+  function updateCardModalPreviewAndDup() {
+    const target = el.cmTarget.value.trim();
+    const prompt = el.cmPrompt.value.trim();
+    el.cmPreviewFront.textContent = prompt
+      ? `正面仅播放原声与问题「${prompt}」，隐藏日文原句、来源标题与中文翻译。`
+      : '请填写正面回忆问题。';
+
+    const dups = StudyCore.findDuplicateCards(st.studyState, target, 'audio_recall');
+    el.cmDupAlert.textContent = '';
+    if (dups.length > 0 && !(st.cardDraft && st.cardDraft.allowDuplicateNewSense)) {
+      el.cmDupAlert.hidden = false;
+      const tip = document.createElement('div');
+      tip.textContent = `已有 ${dups.length} 张同目标「${target}」的盲听复习卡，可补充例句、打开已有卡或按不同义项另建：`;
+      const row = document.createElement('div');
+      row.className = 'sub-group';
+
+      const appendBtn = document.createElement('button');
+      appendBtn.type = 'button';
+      appendBtn.className = 'mini-pill is-active-toggle';
+      appendBtn.textContent = '补充本句为例句';
+      appendBtn.addEventListener('click', async () => {
+        const res = StudyCore.appendExampleToPoint(st.studyState, dups[0].pointId, {
+          sceneId: st.cardDraft.sceneId || '',
+          clipId: st.cardDraft.clipId || '',
+          materialId: st.cardDraft.materialId || '',
+          jp: st.cardDraft.parsed.jp,
+          zh: st.cardDraft.parsed.zh,
+          startSec: st.cardDraft.payload.startSec || 0,
+          endSec: st.cardDraft.payload.endSec || 0,
+        });
+        const cr = await StudyStore.commitState(res.state);
+        if (cr.ok) {
+          st.studyState = res.state;
+          el.cardModal.hidden = true;
+          toast('已将本句补充为已有知识点的例句，未重复建卡');
+        }
+      });
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'mini-pill';
+      openBtn.textContent = '去资料库查看已有卡';
+      openBtn.addEventListener('click', () => {
+        el.cardModal.hidden = true;
+        setMainView('library');
+        setLibSubTab('collection');
+      });
+
+      const newSenseBtn = document.createElement('button');
+      newSenseBtn.type = 'button';
+      newSenseBtn.className = 'mini-pill';
+      newSenseBtn.textContent = '按不同义项另建';
+      newSenseBtn.addEventListener('click', () => {
+        if (st.cardDraft) st.cardDraft.allowDuplicateNewSense = true;
+        updateCardModalPreviewAndDup();
+      });
+
+      row.append(appendBtn, openBtn, newSenseBtn);
+      el.cmDupAlert.append(tip, row);
+    } else {
+      el.cmDupAlert.hidden = true;
     }
   }
 
-  function setSubTab(sub) {
-    st.activeSub = sub;
-    el.subTabs.querySelectorAll('[data-jp-sub]').forEach((b) => {
-      b.classList.toggle('is-active', b.getAttribute('data-jp-sub') === sub);
+  async function submitCreateCardForm(e) {
+    e.preventDefault();
+    if (!st.cardDraft) return;
+    const targetText = el.cmTarget.value.trim();
+    const prompt = el.cmPrompt.value.trim();
+    const answer = el.cmAnswer.value.trim();
+    const contrast = el.cmContrast.value.trim();
+    if (!targetText || !prompt || !answer) {
+      toast('请填写目标词块、回忆问题与答案');
+      return;
+    }
+
+    const draft = st.cardDraft;
+    let workingState = st.studyState;
+    let clipId = draft.clipId;
+    let sceneId = draft.sceneId;
+    let materialId = draft.materialId;
+
+    // 直接从精听建卡时，保存必要音频切片但不强制把句卡标记为收藏
+    if (!clipId) {
+      if (!draft.payload || !draft.payload.wavBlob) {
+        toast('缺少可播放的原声音频，暂不能生成盲听卡');
+        return;
+      }
+      clipId = StudyCore.createStableId('clip');
+      const saveRes = await AudioStore.saveClip(clipId, draft.payload.wavBlob, {
+        fileName: `${draft.payload.sourceTitle || 'review'}.wav`,
+        durationSec: draft.payload.durationSec || 0,
+        mimeType: 'audio/wav',
+        audioType: draft.payload.audioType || 'user_import',
+      });
+      if (saveRes.meta) st.clipMetaMap.set(clipId, saveRes.meta);
+      if (saveRes.status === 'failed') {
+        toast('音频切片保存失败，未能建立盲听卡');
+        return;
+      }
+      const ex = draft.example;
+      const addRes = StudyCore.addCollectionScene(workingState, {
+        materialId: StudyCore.createStableId('mat'),
+        clipId,
+        title: draft.payload.sourceTitle || '精听建卡素材',
+        sourceType: ex ? 'curated_demo' : 'user_import',
+        audioType: draft.payload.audioType || 'user_import',
+        sourceCredit: draft.payload.sourceCredit || '',
+        license: draft.payload.license || '',
+        startSec: draft.payload.startSec || 0,
+        endSec: draft.payload.endSec || draft.payload.durationSec || 0,
+        durationSec: draft.payload.durationSec || 0,
+        storageStatus: saveRes.status,
+        jp: draft.parsed.jp,
+        kana: ex && ex.jp === draft.parsed.jp ? ex.kana : draft.parsed.kana,
+        kanaStatus: ex && ex.jp === draft.parsed.jp ? ex.kanaStatus : 'unverified',
+        zh: draft.parsed.zh,
+        notes: draft.payload.hint || '',
+        category: draft.payload.sourceTitle || '来自精听',
+        bookmarked: false, // 不强制收藏
+      });
+      workingState = addRes.state;
+      sceneId = addRes.scene.sceneId;
+      materialId = addRes.material.materialId;
+    }
+
+    const ex = draft.example;
+    const createRes = StudyCore.createReviewCard(workingState, {
+      sceneId,
+      clipId,
+      materialId,
+      direction: 'audio_recall',
+      targetText,
+      reading: draft.reading || '',
+      accent: draft.accent !== undefined ? draft.accent : null,
+      prompt,
+      answer,
+      explanation: answer,
+      contrastTip: contrast,
+      sentenceJp: draft.parsed.jp,
+      sentenceKana: ex && ex.jp === draft.parsed.jp ? ex.kana : draft.parsed.kana,
+      sentenceKanaStatus: ex && ex.jp === draft.parsed.jp ? ex.kanaStatus : 'unverified',
+      sentenceZh: draft.parsed.zh,
+      sourceTitle: draft.payload.sourceTitle || '',
+      audioType: draft.payload.audioType || 'user_import',
+    }, new Date());
+
+    if (!createRes.ok) {
+      toast(createRes.reason === 'missing_audio' ? '缺少音频，无法建立盲听卡' : '建卡失败，请重试');
+      return;
+    }
+
+    const commitRes = await StudyStore.commitState(createRes.state);
+    if (!commitRes.ok) {
+      toast('写入学习进度失败，卡片未保存，请重试');
+      return;
+    }
+
+    st.studyState = createRes.state;
+    const newCardId = createRes.card.cardId;
+    el.cardModal.hidden = true;
+    st.cardDraft = null;
+    updateDueBadges();
+    renderHome();
+    if (st.mainView === 'library') renderCollectionPane();
+
+    toast('已加入 1 张原声盲听卡', {
+      label: '撤销建卡',
+      onClick: async () => {
+        const undoRes = StudyCore.undoCreateCard(st.studyState, newCardId);
+        if (!undoRes.ok) return;
+        const c2 = await StudyStore.commitState(undoRes.state);
+        if (c2.ok) {
+          st.studyState = undoRes.state;
+          updateDueBadges();
+          renderHome();
+          if (st.mainView === 'library') renderCollectionPane();
+          toast('已撤销本次建卡，原收藏未受影响');
+        }
+      },
     });
-    el.paneKana.hidden = sub !== 'kana';
-    el.panePitch.hidden = sub !== 'pitch';
-    el.paneVerb.hidden = sub !== 'verb';
-    el.paneScene.hidden = sub !== 'scene';
-    el.panePacks.hidden = sub !== 'packs';
-    if (sub === 'packs') renderPackStats();
   }
 
-  function refreshAllContentViews() {
-    renderPitchLexicon();
-    renderVerbPresets();
-    renderScenesSection();
-    renderPackStats();
+  // ==================== 盲听复习视图（FSRS、零泄题、撤销、提交失败重试） ====================
+  function prepareReviewSession(forceNextBatch) {
+    const q = StudyCore.buildReviewQueue(st.studyState, new Date(), {
+      dailyNewLimit: st.v02Prefs.dailyNewLimit,
+      batchSize: StudyCore.DEFAULT_BATCH_SIZE,
+    });
+    if (forceNextBatch) {
+      st.reviewSession.batchDone = 0;
+      st.reviewSession.activeQueueIds = q.batchCards.map((c) => c.cardId);
+    } else {
+      // 仅保留仍在可练队列中的卡片，空则拉取新一批（最多 3 张，不提前拉未到期卡）
+      const eligibleSet = new Set(q.queue.map((c) => c.cardId));
+      st.reviewSession.activeQueueIds = st.reviewSession.activeQueueIds.filter((id) => eligibleSet.has(id));
+      if (st.reviewSession.activeQueueIds.length === 0 && st.reviewSession.batchDone === 0) {
+        st.reviewSession.activeQueueIds = q.batchCards.map((c) => c.cardId);
+      }
+    }
+    st.reviewSession.flipped = false;
+    st.reviewSession.submitting = false;
+    st.reviewSession.currentRequestId = StudyCore.createStableId('req');
+    st.reviewSession.pendingError = null;
+    st.reviewSession.retryPayload = null;
   }
 
-  // ==================== 模块 1：五十音图与闪电刷题 ====================
+  function getLastUndoableLog() {
+    const logs = st.studyState.reviewLogs || [];
+    for (let i = logs.length - 1; i >= 0; i--) {
+      if (!logs[i].undone) return logs[i];
+    }
+    return null;
+  }
+
+  async function resolveCardAudioBlob(card) {
+    if (!card) return null;
+    const clip = (st.studyState.clips || []).find((c) => c.clipId === card.clipId);
+    const fallbacks = [];
+    if (clip && clip.legacyClipKey) fallbacks.push(clip.legacyClipKey);
+    if (card.sentenceJp) fallbacks.push(`sc:${card.sentenceJp}`);
+    if (AudioStore) {
+      const rec = await AudioStore.getClip(card.clipId, fallbacks);
+      if (rec && rec.blob) return { blob: rec.blob, isTempSynth: card.audioType === 'synthetic_temp' };
+    }
+    // 精选示例兜底临时合成
+    const ex = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.sceneId === card.sceneId || e.clipId === card.clipId);
+    if (ex) {
+      const b = synthesizeExampleWavBlob(ex);
+      if (b) return { blob: b, isTempSynth: true };
+    }
+    return null;
+  }
+
+  function renderHighlightedSentence(container, fullJp, target) {
+    container.textContent = '';
+    const text = String(fullJp || '');
+    const t = String(target || '').trim();
+    if (!t || !text.includes(t)) {
+      container.textContent = text;
+      return;
+    }
+    const idx = text.indexOf(t);
+    if (idx > 0) container.appendChild(document.createTextNode(text.slice(0, idx)));
+    const mark = document.createElement('mark');
+    mark.className = 'review-highlight';
+    mark.textContent = t;
+    container.appendChild(mark);
+    if (idx + t.length < text.length) {
+      container.appendChild(document.createTextNode(text.slice(idx + t.length)));
+    }
+  }
+
+  async function renderReview() {
+    const now = new Date();
+    const q = StudyCore.buildReviewQueue(st.studyState, now, {
+      dailyNewLimit: st.v02Prefs.dailyNewLimit,
+      batchSize: StudyCore.DEFAULT_BATCH_SIZE,
+    });
+
+    el.inputDailyNewLimit.value = String(st.v02Prefs.dailyNewLimit);
+    el.reviewQueuePill.textContent = `到期 ${q.dueCount} / 今日新卡 ${q.todayNewLearned}/${q.dailyNewLimit}`;
+
+    const undoable = getLastUndoableLog();
+    el.btnReviewUndo.disabled = !undoable;
+
+    // 写入失败重试提示条（A11）
+    if (st.reviewSession.pendingError) {
+      el.reviewErrorBanner.hidden = false;
+      el.reviewErrorBanner.textContent = '';
+      const msg = document.createElement('span');
+      msg.textContent = st.reviewSession.pendingError;
+      el.reviewErrorBanner.appendChild(msg);
+      if (st.reviewSession.retryPayload) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'mini-pill';
+        retryBtn.style.marginLeft = '10px';
+        retryBtn.textContent = '重试提交评分';
+        retryBtn.addEventListener('click', () => {
+          const rp = st.reviewSession.retryPayload;
+          submitReviewRating(rp.cardId, rp.ratingKey, rp.requestId);
+        });
+        el.reviewErrorBanner.appendChild(retryBtn);
+      }
+    } else {
+      el.reviewErrorBanner.hidden = true;
+    }
+
+    el.reviewStageBody.textContent = '';
+
+    // 组内 3 张完成收口态（允许退出或继续下一组，其余未练卡保持原到期状态）
+    if (st.reviewSession.activeQueueIds.length === 0) {
+      const cardBox = document.createElement('div');
+      cardBox.className = 'review-card-shell';
+
+      const title = document.createElement('div');
+      title.className = 'review-prompt-box';
+      const desc = document.createElement('div');
+      desc.className = 'review-hint-sub';
+      const act = document.createElement('div');
+      act.className = 'v02-hero-actions';
+
+      if (st.reviewSession.batchDone > 0 && q.totalEligible > 0) {
+        title.textContent = `本组 ${st.reviewSession.batchDone} 张已完成`;
+        desc.textContent = `目前还有 ${q.totalEligible} 张可练卡片（保持原到期状态，不强制清空）。`;
+        const contBtn = document.createElement('button');
+        contBtn.type = 'button';
+        contBtn.className = 'pill-btn is-coral';
+        contBtn.textContent = `继续下一组（最多 ${Math.min(StudyCore.DEFAULT_BATCH_SIZE, q.totalEligible)} 张）`;
+        contBtn.addEventListener('click', () => {
+          prepareReviewSession(true);
+          renderReview();
+        });
+        const homeBtn = document.createElement('button');
+        homeBtn.type = 'button';
+        homeBtn.className = 'pill-btn';
+        homeBtn.textContent = '先回首页';
+        homeBtn.addEventListener('click', () => {
+          st.reviewSession.batchDone = 0;
+          setMainView('home');
+        });
+        act.append(contBtn, homeBtn);
+      } else if (q.totalEligible === 0) {
+        title.textContent = (st.studyState.cards || []).length === 0
+          ? '还没有加入复习的盲听卡片'
+          : '当前没有到期卡片';
+        desc.textContent = (st.studyState.cards || []).length === 0
+          ? '去「精听」听一句喜欢的日语，点「选点加入复习」挑一个卡住你的词块或结构即可。'
+          : `还有 ${q.futureCardsCount} 张未到期卡片按 FSRS 排在后续日期；剩余未首学新卡 ${q.newTotalCount} 张（今日新卡配额 ${q.todayNewLearned}/${q.dailyNewLimit}）。`;
+        const goListen = document.createElement('button');
+        goListen.type = 'button';
+        goListen.className = 'pill-btn is-coral';
+        goListen.textContent = '去精听选句';
+        goListen.addEventListener('click', () => setMainView('listen'));
+        const goHome = document.createElement('button');
+        goHome.type = 'button';
+        goHome.className = 'pill-btn';
+        goHome.textContent = '返回首页';
+        goHome.addEventListener('click', () => setMainView('home'));
+        act.append(goListen, goHome);
+      } else {
+        prepareReviewSession(true);
+        renderReview();
+        return;
+      }
+
+      cardBox.append(title, desc, act);
+      el.reviewStageBody.appendChild(cardBox);
+      updateDueBadges();
+      return;
+    }
+
+    const curCardId = st.reviewSession.activeQueueIds[0];
+    const card = (st.studyState.cards || []).find((c) => c.cardId === curCardId);
+    if (!card) {
+      st.reviewSession.activeQueueIds.shift();
+      renderReview();
+      return;
+    }
+
+    const audioResolved = await resolveCardAudioBlob(card);
+
+    const shell = document.createElement('article');
+    shell.className = 'review-card-shell';
+
+    // 卡片头部（严禁泄露来源标题与原文）
+    const head = document.createElement('div');
+    head.className = 'review-card-head';
+    const progressSpan = document.createElement('span');
+    progressSpan.className = 'mono-tag';
+    const batchTotal = st.reviewSession.batchDone + st.reviewSession.activeQueueIds.length;
+    progressSpan.textContent = `本组第 ${st.reviewSession.batchDone + 1} / ${batchTotal} 张`;
+    const typeSpan = document.createElement('span');
+    typeSpan.className = 'origin-tag ' + (audioResolved && !audioResolved.isTempSynth ? 'is-human' : 'is-synth');
+    typeSpan.textContent = !audioResolved
+      ? '缺少原声音频'
+      : (audioResolved.isTempSynth ? '临时合成示范' : '原声盲听');
+    head.append(progressSpan, typeSpan);
+
+    // 正面播放区
+    const audioBox = document.createElement('div');
+    audioBox.className = 'review-audio-stage';
+
+    if (audioResolved && audioResolved.blob) {
+      const playNormal = document.createElement('button');
+      playNormal.type = 'button';
+      playNormal.className = 'pill-btn is-coral review-play-btn';
+      playNormal.textContent = '播放原声（1.0x）';
+      playNormal.addEventListener('click', () => playRealClipBlob(audioResolved.blob, 1.0));
+
+      const playSlow = document.createElement('button');
+      playSlow.type = 'button';
+      playSlow.className = 'pill-btn';
+      playSlow.textContent = '慢速重听（0.75x）';
+      playSlow.addEventListener('click', () => playRealClipBlob(audioResolved.blob, 0.75));
+
+      const noteSub = document.createElement('span');
+      noteSub.className = 'v02-sub-hint';
+      noteSub.textContent = '可反复重听，心里回答或口头说出即可，无需开麦或打字';
+
+      audioBox.append(playNormal, playSlow, noteSub);
+    } else {
+      const missBox = document.createElement('div');
+      missBox.className = 'review-missing-audio';
+      const missTxt = document.createElement('span');
+      missTxt.textContent = '未找到这张卡片的原声音频切片，原到期状态已保留。请重新关联音频后再盲听评分。';
+      const rebindBtn = document.createElement('button');
+      rebindBtn.type = 'button';
+      rebindBtn.className = 'pill-btn is-coral';
+      rebindBtn.textContent = '重新关联原声';
+      rebindBtn.addEventListener('click', () => {
+        st.pendingBindTarget = { type: 'review_card', clipId: card.clipId || StudyCore.createStableId('clip'), cardId: card.cardId };
+        el.fileSceneAudio.click();
+      });
+      missBox.append(missTxt, rebindBtn);
+      audioBox.appendChild(missBox);
+    }
+
+    // 正面问题（严禁出现原文/翻译/来源）
+    const promptBox = document.createElement('div');
+    promptBox.className = 'review-prompt-box';
+    promptBox.textContent = card.prompt || '听原声，回忆目标表达在这句话中的含义。';
+
+    shell.append(head, audioBox, promptBox);
+
+    if (!st.reviewSession.flipped) {
+      const frontActions = document.createElement('div');
+      frontActions.className = 'v02-hero-actions';
+
+      const revealBtn = document.createElement('button');
+      revealBtn.type = 'button';
+      revealBtn.className = 'pill-btn is-coral v02-primary-btn';
+      revealBtn.textContent = '显示答案';
+      revealBtn.disabled = !audioResolved;
+      revealBtn.addEventListener('click', () => {
+        st.reviewSession.flipped = true;
+        renderReview();
+      });
+
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'pill-btn';
+      skipBtn.textContent = '跳过（不计分）';
+      skipBtn.addEventListener('click', () => {
+        const cur = st.reviewSession.activeQueueIds.shift();
+        if (st.reviewSession.activeQueueIds.length > 0 && cur) {
+          st.reviewSession.activeQueueIds.push(cur);
+        }
+        st.reviewSession.flipped = false;
+        st.reviewSession.currentRequestId = StudyCore.createStableId('req');
+        toast('已跳过本张，不改变 FSRS 调度');
+        renderReview();
+      });
+
+      frontActions.append(revealBtn, skipBtn);
+      shell.appendChild(frontActions);
+    } else {
+      // 卡片背面：原文高亮、核对读音、解释、对比、回到原素材跟读 + 四档 FSRS 自评
+      const back = document.createElement('div');
+      back.className = 'review-back-box';
+
+      const sentEl = document.createElement('div');
+      sentEl.className = 'review-sentence-jp';
+      renderHighlightedSentence(sentEl, card.sentenceJp, card.highlightText);
+      back.appendChild(sentEl);
+
+      if (card.sentenceKanaStatus === 'verified' && card.sentenceKana) {
+        const kanaEl = document.createElement('div');
+        kanaEl.className = 'scene-kana';
+        kanaEl.textContent = card.sentenceKana;
+        back.appendChild(kanaEl);
+      }
+
+      if (card.sentenceZh) {
+        const zhEl = document.createElement('div');
+        zhEl.className = 'scene-zh';
+        zhEl.textContent = card.sentenceZh;
+        back.appendChild(zhEl);
+      }
+
+      const ansBlock = document.createElement('div');
+      ansBlock.className = 'review-answer-block';
+      const ansLabel = document.createElement('strong');
+      ansLabel.textContent = `目标「${card.highlightText}」：`;
+      ansBlock.append(ansLabel, document.createTextNode(card.answer || card.explanation || ''));
+      back.appendChild(ansBlock);
+
+      if (card.contrastTip) {
+        const contrastEl = document.createElement('div');
+        contrastEl.className = 'review-contrast-block';
+        contrastEl.textContent = `对比与提醒：${card.contrastTip}`;
+        back.appendChild(contrastEl);
+      }
+
+      const metaRow = document.createElement('div');
+      metaRow.className = 'review-card-head';
+      const srcSpan = document.createElement('span');
+      srcSpan.className = 'v02-sub-hint';
+      srcSpan.textContent = `出处：${card.sourceTitle || '本机素材'}`;
+      const backToStageBtn = document.createElement('button');
+      backToStageBtn.type = 'button';
+      backToStageBtn.className = 'mini-pill';
+      backToStageBtn.textContent = '回到原素材精听跟读';
+      backToStageBtn.addEventListener('click', () => {
+        const sc = (st.studyState.scenes || []).find((s) => s.sceneId === card.sceneId);
+        if (sc) openSceneInListenStage(sc, false);
+        else {
+          const ex = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.sceneId === card.sceneId);
+          if (ex) openCuratedExampleInStage(ex, false);
+          else toast('原素材已移除，但卡片仍保留在复习中');
+        }
+      });
+      metaRow.append(srcSpan, backToStageBtn);
+      back.appendChild(metaRow);
+
+      // 四档 FSRS 自评（仅反映本次独立回忆）
+      const preview = StudyCore.previewRatingIntervals(card, now);
+      const guideTxt = document.createElement('div');
+      guideTxt.className = 'v02-sub-hint';
+      guideTxt.textContent = '自评仅记录本次回忆（看提示才认出选忘记；独立想起但费力选困难；顺利选记得；秒答选轻松）';
+      back.appendChild(guideTxt);
+
+      const ratingGrid = document.createElement('div');
+      ratingGrid.className = 'rating-grid';
+      [
+        { key: 'again', cls: 'is-again' },
+        { key: 'hard', cls: 'is-hard' },
+        { key: 'good', cls: 'is-good' },
+        { key: 'easy', cls: 'is-easy' },
+      ].forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `rating-btn ${item.cls}`;
+        btn.disabled = st.reviewSession.submitting;
+        const strong = document.createElement('strong');
+        strong.textContent = preview[item.key].label;
+        const sub = document.createElement('span');
+        sub.textContent = preview[item.key].intervalText;
+        btn.append(strong, sub);
+        btn.addEventListener('click', () => {
+          submitReviewRating(card.cardId, item.key, st.reviewSession.currentRequestId);
+        });
+        ratingGrid.appendChild(btn);
+      });
+      back.appendChild(ratingGrid);
+      shell.appendChild(back);
+    }
+
+    el.reviewStageBody.appendChild(shell);
+    updateDueBadges();
+  }
+
+  async function submitReviewRating(cardId, ratingKey, requestId) {
+    if (st.reviewSession.submitting) return;
+    st.reviewSession.submitting = true;
+    st.reviewSession.pendingError = null;
+    st.reviewSession.retryPayload = null;
+
+    const rateRes = StudyCore.rateReviewCard(st.studyState, cardId, ratingKey, new Date(), requestId);
+    if (!rateRes.ok) {
+      st.reviewSession.submitting = false;
+      toast('评分失败：未找到对应卡片');
+      return;
+    }
+
+    if (rateRes.duplicate) {
+      st.reviewSession.submitting = false;
+      return;
+    }
+
+    const commitRes = await StudyStore.commitState(rateRes.state);
+    if (!commitRes.ok) {
+      // A11：写入失败时不前进、不显示已完成，允许安全重试
+      st.reviewSession.submitting = false;
+      st.reviewSession.pendingError = '评分保存失败，进度尚未更新。请检查存储后点击重试。';
+      st.reviewSession.retryPayload = { cardId, ratingKey, requestId };
+      renderReview();
+      return;
+    }
+
+    st.studyState = rateRes.state;
+    st.reviewSession.activeQueueIds.shift();
+    st.reviewSession.batchDone += 1;
+    st.reviewSession.flipped = false;
+    st.reviewSession.submitting = false;
+    st.reviewSession.currentRequestId = StudyCore.createStableId('req');
+    stopLocalPlayer();
+
+    updateDueBadges();
+    renderReview();
+    toast(`已记录「${StudyCore.RATING_LABELS[ratingKey]}」`, {
+      label: '撤销上次评分',
+      onClick: () => undoLastReviewAction(),
+    });
+  }
+
+  async function undoLastReviewAction() {
+    const undoRes = StudyCore.undoReviewLog(st.studyState);
+    if (!undoRes.ok) {
+      toast('当前没有可撤销的评分记录');
+      return;
+    }
+    const commitRes = await StudyStore.commitState(undoRes.state);
+    if (!commitRes.ok) {
+      toast('撤销提交失败，请重试');
+      return;
+    }
+    st.studyState = undoRes.state;
+    const restoredId = undoRes.card.cardId;
+    st.reviewSession.activeQueueIds = [restoredId, ...st.reviewSession.activeQueueIds.filter((id) => id !== restoredId)];
+    st.reviewSession.batchDone = Math.max(0, st.reviewSession.batchDone - 1);
+    st.reviewSession.flipped = false;
+    st.reviewSession.currentRequestId = StudyCore.createStableId('req');
+    updateDueBadges();
+    renderHome();
+    if (st.mainView === 'review') renderReview();
+    toast('已撤销上次评分，卡片到期时间、队列与当日计数均已恢复');
+  }
+
+  // ==================== 资料库：收藏与复习卡、局部核对、示例与查词、查阅工具、备份 ====================
+  function refreshLibraryViews() {
+    if (st.libSubTab === 'collection') renderCollectionPane();
+    else if (st.libSubTab === 'explore') {
+      renderPackStats();
+      renderCuratedExampleList(el.libraryCuratedList);
+      renderScenesSection();
+      renderSubscriptions();
+    } else if (st.libSubTab === 'tools') {
+      if (st.toolSubTab === 'pitch') renderPitchSection();
+      else if (st.toolSubTab === 'verb') renderVerbSection();
+      else renderKanaSection();
+    } else if (st.libSubTab === 'backup') {
+      renderBackupPane();
+    }
+  }
+
+  function renderCollectionPane() {
+    const bookmarkedScenes = (st.studyState.scenes || []).filter((s) => s.bookmarked);
+    const activeCards = (st.studyState.cards || []).filter((c) => !c.archived);
+    const clipsById = new Map((st.studyState.clips || []).map((c) => [c.clipId, c]));
+    const matsById = new Map((st.studyState.materials || []).map((m) => [m.materialId, m]));
+
+    el.collectionSummaryBanner.textContent =
+      `已收藏原声片段 ${bookmarkedScenes.length} 条 / 已建复习卡 ${activeCards.length} 张 / 跟读记录 ${(st.studyState.shadowRecords || []).length} 次（三项独立记账）`;
+
+    el.collectionScenesList.textContent = '';
+    if (bookmarkedScenes.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-tip';
+      empty.textContent = '暂无已收藏原声。在「精听」页面点「收藏此片段」即可保留原声与笔记。';
+      el.collectionScenesList.appendChild(empty);
+    } else {
+      bookmarkedScenes.forEach((sc) => {
+        const clip = clipsById.get(sc.clipId);
+        const mat = matsById.get(sc.materialId);
+        const impact = StudyCore.getClipDeletionImpact(st.studyState, sc.clipId);
+
+        const row = document.createElement('article');
+        row.className = 'scene-row';
+
+        const head = document.createElement('div');
+        head.className = 'scene-head';
+
+        const tagWrap = document.createElement('div');
+        tagWrap.className = 'lyric-meta-left';
+        const catSpan = document.createElement('span');
+        catSpan.className = 'scene-cat-tag';
+        catSpan.textContent = (mat && mat.title) || sc.category || '我的收藏';
+
+        const stBadge = document.createElement('span');
+        const stVal = clip ? clip.storageStatus : 'none';
+        stBadge.className = 'storage-badge ' + (stVal === 'persisted' ? 'is-ok' : (stVal === 'none' ? 'is-unknown' : 'is-warn'));
+        stBadge.textContent = stVal === 'persisted'
+          ? `本机已存${clip && clip.durationSec ? ` ${clip.durationSec}s` : ''}`
+          : (stVal === 'uncertain' ? '保存待确认' : (stVal === 'memory_only' ? '仅本次可用' : '无音频'));
+
+        const kanaBadge = document.createElement('span');
+        kanaBadge.className = 'storage-badge ' + (sc.kanaStatus === 'verified' ? 'is-ok' : 'is-unknown');
+        kanaBadge.textContent = sc.kanaStatus === 'verified'
+          ? '读音已核对'
+          : (sc.verifiedSpans && sc.verifiedSpans.length > 0 ? `局部已核对 ${sc.verifiedSpans.length} 处` : '读音待核对');
+
+        tagWrap.append(catSpan, stBadge, kanaBadge);
+
+        const btns = document.createElement('div');
+        btns.className = 'scene-btns';
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'mini-pill is-active-toggle';
+        playBtn.textContent = '播原声';
+        playBtn.addEventListener('click', async () => {
+          const rec = await AudioStore.getClip(sc.clipId, clip && clip.legacyClipKey ? [clip.legacyClipKey] : []);
+          if (rec && rec.blob) playRealClipBlob(rec.blob, 1.0);
+          else toast('未读取到本机音频，可点击「重绑音频」恢复');
+        });
+
+        const slowBtn = document.createElement('button');
+        slowBtn.type = 'button';
+        slowBtn.className = 'mini-pill';
+        slowBtn.textContent = '0.75×';
+        slowBtn.addEventListener('click', async () => {
+          const rec = await AudioStore.getClip(sc.clipId, clip && clip.legacyClipKey ? [clip.legacyClipKey] : []);
+          if (rec && rec.blob) playRealClipBlob(rec.blob, 0.75);
+          else toast('未读取到本机音频');
+        });
+
+        const stageBtn = document.createElement('button');
+        stageBtn.type = 'button';
+        stageBtn.className = 'mini-pill';
+        stageBtn.textContent = '送回精听';
+        stageBtn.addEventListener('click', () => openSceneInListenStage(sc, false));
+
+        const enrollBtn = document.createElement('button');
+        enrollBtn.type = 'button';
+        enrollBtn.className = 'mini-pill';
+        enrollBtn.textContent = '选点建卡';
+        enrollBtn.addEventListener('click', async () => {
+          const rec = await AudioStore.getClip(sc.clipId, clip && clip.legacyClipKey ? [clip.legacyClipKey] : []);
+          openCreateCardFromStage({
+            note: `${sc.jp}${sc.zh ? `\n${sc.zh}` : ''}`,
+            hint: sc.notes || '',
+            sourceTitle: (mat && mat.title) || sc.category || '我的收藏',
+            audioType: (clip && clip.audioType) || 'user_import',
+            durationSec: (clip && clip.durationSec) || 0,
+            wavBlob: rec ? rec.blob : null,
+            existingSceneId: sc.sceneId,
+            existingClipId: rec ? sc.clipId : '',
+            existingMaterialId: sc.materialId,
+          });
+        });
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'mini-pill';
+        editBtn.textContent = '改字幕/核对';
+        editBtn.addEventListener('click', async () => {
+          const nextJp = window.prompt('修改原句字幕（修改后受影响读音将重置为待核对）：', sc.jp);
+          if (nextJp === null) return;
+          const nextZh = window.prompt('修改中文释义或笔记：', sc.zh || '');
+          if (nextZh === null) return;
+          const spanText = window.prompt('可选：输入要单独核对读音的一个词块（留空跳过，不会自动确认整句）：', '');
+          let nextSpans = sc.verifiedSpans || [];
+          if (spanText && spanText.trim()) {
+            const spanReading = window.prompt(`输入「${spanText.trim()}」的经核对假名读音：`, '');
+            if (spanReading && spanReading.trim()) {
+              const updated = JP.verifySceneSpan({ verifiedSpans: nextSpans }, spanText.trim(), spanReading.trim());
+              nextSpans = updated.verifiedSpans;
+            }
+          }
+          const uRes = StudyCore.updateSceneItem(st.studyState, sc.sceneId, {
+            jp: nextJp,
+            zh: nextZh,
+            verifiedSpans: nextSpans,
+          });
+          const cr = await StudyStore.commitState(uRes.state);
+          if (cr.ok) {
+            st.studyState = uRes.state;
+            renderCollectionPane();
+            toast('已更新本条片段，不影响同文其它来源片段');
+          }
+        });
+
+        const unbmBtn = document.createElement('button');
+        unbmBtn.type = 'button';
+        unbmBtn.className = 'mini-pill';
+        unbmBtn.textContent = '取消收藏';
+        unbmBtn.addEventListener('click', async () => {
+          const r = StudyCore.unbookmarkScene(st.studyState, sc.sceneId);
+          const cr = await StudyStore.commitState(r.state);
+          if (cr.ok) {
+            st.studyState = r.state;
+            renderCollectionPane();
+            renderHome();
+            toast(impact.cards.length > 0
+              ? `已取消收藏；原声切片仍被 ${impact.cards.length} 张复习卡引用，已保留未删`
+              : '已取消收藏');
+          }
+        });
+
+        const delAudioBtn = document.createElement('button');
+        delAudioBtn.type = 'button';
+        delAudioBtn.className = 'mini-pill';
+        delAudioBtn.textContent = '删音频';
+        delAudioBtn.addEventListener('click', async () => {
+          const msg = impact.cards.length > 0
+            ? `该音频正被 ${impact.cards.length} 张盲听复习卡引用。删除后这些卡片将提示缺少音频并暂停评分，确定删除吗？`
+            : '确定仅删除此片段对应的本机音频切片吗？文字记录会保留。';
+          if (!window.confirm(msg)) return;
+          if (sc.clipId) await AudioStore.deleteClip(sc.clipId);
+          const next = JSON.parse(JSON.stringify(st.studyState));
+          next.clips = (next.clips || []).filter((c) => c.clipId !== sc.clipId);
+          const cr = await StudyStore.commitState(next);
+          if (cr.ok) {
+            st.studyState = next;
+            st.clipMetaMap.delete(sc.clipId);
+            renderCollectionPane();
+            toast('已删除该条音频切片');
+          }
+        });
+
+        btns.append(playBtn, slowBtn, stageBtn, enrollBtn, editBtn, unbmBtn, delAudioBtn);
+        head.append(tagWrap, btns);
+
+        const jpDiv = document.createElement('div');
+        jpDiv.className = 'scene-jp';
+        jpDiv.textContent = sc.jp;
+
+        const zhDiv = document.createElement('div');
+        zhDiv.className = 'scene-zh';
+        zhDiv.textContent = sc.zh || '';
+
+        row.append(head, jpDiv);
+        if (sc.kana) {
+          const kDiv = document.createElement('div');
+          kDiv.className = 'scene-kana';
+          kDiv.textContent = sc.kanaStatus === 'verified' ? sc.kana : `${sc.kana}（待核对，暂不用于自动听写）`;
+          row.appendChild(kDiv);
+        }
+        if (sc.zh) row.appendChild(zhDiv);
+        if (sc.verifiedSpans && sc.verifiedSpans.length > 0) {
+          const spDiv = document.createElement('div');
+          spDiv.className = 'v02-sub-hint';
+          spDiv.textContent = '已核对局部范围：' + sc.verifiedSpans.map((x) => `${x.text}（${x.reading}）`).join(' / ');
+          row.appendChild(spDiv);
+        }
+
+        el.collectionScenesList.appendChild(row);
+      });
+    }
+
+    // 已建复习卡列表
+    el.collectionCardsList.textContent = '';
+    if (activeCards.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-tip';
+      empty.textContent = '暂无已加入复习的盲听卡片。';
+      el.collectionCardsList.appendChild(empty);
+    } else {
+      const nowMs = Date.now();
+      activeCards.forEach((c) => {
+        const row = document.createElement('article');
+        row.className = 'scene-row';
+
+        const head = document.createElement('div');
+        head.className = 'scene-head';
+
+        const left = document.createElement('div');
+        left.className = 'lyric-meta-left';
+        const targetTag = document.createElement('span');
+        targetTag.className = 'scene-cat-tag';
+        targetTag.textContent = c.highlightText;
+
+        const dueBadge = document.createElement('span');
+        const isNew = Number(c.fsrsState && c.fsrsState.state) === 0;
+        const dueDate = new Date((c.fsrsState && c.fsrsState.due) || nowMs);
+        const isDue = !isNew && dueDate.getTime() <= nowMs;
+        dueBadge.className = 'storage-badge ' + (isDue ? 'is-warn' : 'is-ok');
+        dueBadge.textContent = isNew
+          ? '新卡（待首学）'
+          : (isDue ? '已到期' : `下次复习：${dueDate.toLocaleDateString()} ${dueDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+        left.append(targetTag, dueBadge);
+
+        const acts = document.createElement('div');
+        acts.className = 'scene-btns';
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'mini-pill';
+        rmBtn.textContent = '移出复习';
+        rmBtn.addEventListener('click', async () => {
+          const u = StudyCore.undoCreateCard(st.studyState, c.cardId);
+          if (!u.ok) return;
+          const cr = await StudyStore.commitState(u.state);
+          if (cr.ok) {
+            st.studyState = u.state;
+            updateDueBadges();
+            renderCollectionPane();
+            renderHome();
+            toast('已移出复习队列，原收藏不受影响');
+          }
+        });
+        acts.appendChild(rmBtn);
+        head.append(left, acts);
+
+        const qLine = document.createElement('div');
+        qLine.className = 'scene-jp';
+        qLine.textContent = c.prompt;
+
+        const aLine = document.createElement('div');
+        aLine.className = 'scene-zh';
+        aLine.textContent = `${c.answer}（出处：${c.sourceTitle || '本机素材'}）`;
+
+        row.append(head, qLine, aLine);
+        el.collectionCardsList.appendChild(row);
+      });
+    }
+  }
+
+  // ==================== 备份与迁移视图 ====================
+  function renderBackupPane() {
+    const s = st.studyState;
+    const effLogs = (s.reviewLogs || []).filter((l) => !l.undone).length;
+    const undoneLogs = (s.reviewLogs || []).filter((l) => l.undone).length;
+    el.backupStatusSummary.textContent =
+      `当前本机数据：素材 ${(s.materials || []).length} / 片段 ${(s.scenes || []).length} / 知识点 ${(s.points || []).length} / 复习卡 ${(s.cards || []).length} / 有效复习 ${effLogs} 次（已撤销 ${undoneLogs} 次） / 音频切片 ${st.clipMetaMap.size} 条`;
+
+    const mig = s.migrations || {};
+    el.migrationStatusBox.textContent =
+      `调度算法锁定：${StudyCore.FSRS_LIB_VERSION}（目标保持率 90%，每日新卡默认 5 张） / 数据结构版本 v${StudyCore.SCHEMA_VERSION} / 旧版数据迁移：${mig.legacyV1Done ? `已完成（${mig.migratedAt || ''}）` : '尚未执行'}`;
+  }
+
+  async function exportFullBackupAction() {
+    try {
+      toast('正在打包本机学习数据与个人音频切片...');
+      const entries = AudioStore ? await AudioStore.listAllEntries() : [];
+      const encodedAudio = [];
+      for (const item of entries) {
+        const b64 = await blobToBase64(item.blob);
+        encodedAudio.push({
+          key: item.key,
+          meta: item.meta,
+          mimeType: (item.meta && item.meta.mimeType) || item.blob.type || 'audio/wav',
+          base64: b64,
+        });
+      }
+      const payload = StudyCore.buildFullBackupPayload(st.studyState, encodedAudio, st.v02Prefs, st.customPack);
+      const dayStr = StudyCore.getLocalDayKey(new Date());
+      downloadJson(payload, `Hitokoto_个人学习数据备份_${dayStr}.json`);
+      toast(`已导出完整备份（含 ${encodedAudio.length} 条音频与 ${st.studyState.cards.length} 张复习卡）`);
+    } catch (err) {
+      toast(`备份导出失败：${err && err.message ? err.message : '未知错误'}`);
+    }
+  }
+
+  async function handleImportBackupFile(file) {
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      const check = StudyCore.validateAndPreviewBackup(txt, st.studyState);
+      if (!check.ok) {
+        toast(check.error);
+        return;
+      }
+      st.pendingBackupPayload = check.payload;
+      const p = check.preview;
+      el.backupPreviewContent.textContent =
+        `导出时间：${p.exportedAt || '未知'} / 算法版本：${p.algorithmVersion}。` +
+        `将恢复：片段 ${p.scenes} 条、知识点 ${p.points} 个、复习卡 ${p.cards} 张、有效复习记录 ${p.effectiveLogs} 条（含已撤销 ${p.undoneLogs} 条）、个人音频 ${p.audioFiles} 条。` +
+        `与当前本机重合：片段 ${p.conflictScenes} 条、复习卡 ${p.conflictCards} 张。确认后将替换当前本机学习进度。`;
+      el.backupModal.hidden = false;
+    } catch (_) {
+      toast('读取备份文件失败，原库未改动');
+    }
+  }
+
+  async function confirmRestoreBackupAction() {
+    const payload = st.pendingBackupPayload;
+    if (!payload) return;
+    try {
+      let restoredAudio = 0;
+      for (const af of (payload.audioFiles || [])) {
+        const blob = base64ToBlob(af.base64, af.mimeType);
+        const r = await AudioStore.saveClip(af.key, blob, af.meta || { mimeType: af.mimeType });
+        if (r.meta) st.clipMetaMap.set(af.key, r.meta);
+        if (r.status === 'persisted' || r.status === 'memory_only') restoredAudio++;
+      }
+      const commitRes = await StudyStore.commitState(payload.state);
+      if (!commitRes.ok) {
+        toast('恢复学习状态写入失败，原库保持不变');
+        return;
+      }
+      st.studyState = payload.state;
+      if (payload.prefs) {
+        st.v02Prefs = Object.assign(st.v02Prefs, payload.prefs);
+        saveV02Prefs();
+      }
+      if (payload.customPack) {
+        st.customPack = payload.customPack;
+        saveCustomPack();
+      }
+      st.pendingBackupPayload = null;
+      el.backupModal.hidden = true;
+      updateDueBadges();
+      renderHome();
+      refreshLibraryViews();
+      toast(`已恢复完整学习数据（含 ${restoredAudio} 条音频与 ${st.studyState.cards.length} 张卡片）`);
+    } catch (err) {
+      toast(`恢复失败：${err && err.message ? err.message : '未知错误'}`);
+    }
+  }
+
+  // ==================== 查阅工具：五十音、拍调（P0-3 未知态不画图）、动词 ====================
   function renderKanaSection() {
-    el.kanaGridWrap.hidden = st.kanaQuizOpen;
-    el.kanaQuizWrap.hidden = !st.kanaQuizOpen;
-    el.btnKanaQuizToggle.classList.toggle('is-active-toggle', st.kanaQuizOpen);
-    el.btnKanaQuizToggle.textContent = st.kanaQuizOpen ? '返回五十音表' : '闪电听辨测验';
+    el.kanaGroupSeg.querySelectorAll('[data-kg]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-kg') === st.kanaGroup));
+    el.kanaScriptSeg.querySelectorAll('[data-ks]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-ks') === st.kanaScript));
+    el.btnKanaQuiz.textContent = st.kanaQuizMode ? '返回五十音表' : '闪电听辨测验';
+    el.btnKanaQuiz.classList.toggle('is-coral', st.kanaQuizMode);
+    el.kanaGridWrap.hidden = st.kanaQuizMode;
+    el.kanaQuizWrap.hidden = !st.kanaQuizMode;
 
-    if (st.kanaQuizOpen) {
+    if (st.kanaQuizMode) {
       renderKanaQuiz();
       return;
     }
 
-    const rows = st.kanaGroup === 'dakuon'
-      ? JP.KANA_DAKUON_ROWS
-      : (st.kanaGroup === 'yoon' ? JP.KANA_YOON_ROWS : JP.KANA_SEION_ROWS);
+    const rows = st.kanaGroup === 'seion' ? JP.KANA_SEION_ROWS
+      : (st.kanaGroup === 'dakuon' ? JP.KANA_DAKUON_ROWS : JP.KANA_YOON_ROWS);
     const cols = st.kanaGroup === 'yoon' ? 3 : 5;
 
-    el.kanaGridWrap.innerHTML = '';
+    el.kanaGridWrap.textContent = '';
     const table = document.createElement('div');
-    table.className = `kana-matrix cols-${cols}`;
+    table.className = 'kana-table';
 
-    rows.forEach((r) => {
-      const rowLabel = document.createElement('div');
-      rowLabel.className = 'kana-row-label';
-      rowLabel.textContent = r.row;
-      table.appendChild(rowLabel);
+    rows.forEach((row) => {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'kana-row';
+      rowEl.style.gridTemplateColumns = `42px repeat(${cols}, minmax(0, 1fr))`;
 
-      r.items.forEach((item) => {
-        if (!item) {
+      const tag = document.createElement('div');
+      tag.className = 'kana-row-tag';
+      tag.textContent = row.rowName;
+      rowEl.appendChild(tag);
+
+      row.cells.forEach((cell) => {
+        if (!cell) {
           const empty = document.createElement('div');
           empty.className = 'kana-cell is-empty';
-          table.appendChild(empty);
+          rowEl.appendChild(empty);
           return;
         }
-        const misses = st.kanaMissMap[item.hira] || 0;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'kana-cell' + (misses > 0 ? ' has-miss' : '');
-        const mainGlyph = st.kanaScript === 'kata' ? item.kata : item.hira;
-        const subGlyph = st.kanaScript === 'both' ? `${item.kata} / ${item.romaji}` : item.romaji;
-        btn.innerHTML = `
-          <span class="kana-glyph">${mainGlyph}</span>
-          <span class="kana-romaji">${subGlyph}</span>
-          ${misses > 0 ? `<i class="kana-miss-dot" title="曾答错 ${misses} 次"></i>` : ''}
-        `;
-        btn.addEventListener('click', () => {
-          speakJp(item.hira, 0.88);
-          el.kanaInfoBanner.innerHTML = `
-            <strong class="kana-info-big">${item.hira} / ${item.kata}</strong>
-            <span class="kana-info-ro">${item.romaji}</span>
-            <span class="kana-info-origin">字源：${item.origin}</span>
-            <span class="kana-info-tip">${item.tip}</span>
-          `;
-        });
-        table.appendChild(btn);
-      });
-    });
+        btn.className = 'kana-cell';
+        const miss = st.kanaMissMap[cell.hira] || 0;
+        if (miss > 0) btn.classList.add('has-miss');
 
+        const mainGlyph = document.createElement('span');
+        mainGlyph.className = 'kana-glyph';
+        mainGlyph.textContent = st.kanaScript === 'kata' ? cell.kata : cell.hira;
+        btn.appendChild(mainGlyph);
+
+        if (st.kanaScript === 'both') {
+          const subGlyph = document.createElement('span');
+          subGlyph.className = 'kana-sub-glyph';
+          subGlyph.textContent = cell.kata;
+          btn.appendChild(subGlyph);
+        }
+        const rom = document.createElement('span');
+        rom.className = 'kana-romaji';
+        rom.textContent = cell.romaji;
+        btn.appendChild(rom);
+
+        btn.addEventListener('click', () => {
+          speakJp(cell.hira, 0.85);
+          el.kanaInfo.textContent = `${cell.hira} / ${cell.kata} [${cell.romaji}]：${cell.origin}。${cell.tip}`;
+          table.querySelectorAll('.kana-cell.is-selected').forEach((n) => n.classList.remove('is-selected'));
+          btn.classList.add('is-selected');
+        });
+        rowEl.appendChild(btn);
+      });
+      table.appendChild(rowEl);
+    });
     el.kanaGridWrap.appendChild(table);
   }
 
   function pickWeightedKana(pool) {
-    const weights = pool.map((it) => 1 + (st.kanaMissMap[it.hira] || 0) * 3);
-    const total = weights.reduce((a, b) => a + b, 0);
+    let total = 0;
+    const weights = pool.map((k) => {
+      const w = 1 + (st.kanaMissMap[k.hira] || 0) * 2.5;
+      total += w;
+      return w;
+    });
     let r = Math.random() * total;
     for (let i = 0; i < pool.length; i++) {
       r -= weights[i];
       if (r <= 0) return pool[i];
     }
-    return pool[pool.length - 1];
+    return pool[0];
   }
 
   function nextKanaQuizQuestion() {
     const pool = JP.getFlatKanaList(st.kanaGroup);
     const target = pickWeightedKana(pool);
     const opts = [target];
-    const used = new Set([target.hira]);
     while (opts.length < 4 && opts.length < pool.length) {
       const cand = pool[Math.floor(Math.random() * pool.length)];
-      if (!used.has(cand.hira) && cand.romaji !== target.romaji) {
-        used.add(cand.hira);
-        opts.push(cand);
-      }
+      if (!opts.some((x) => x.hira === cand.hira)) opts.push(cand);
     }
     opts.sort(() => Math.random() - 0.5);
-    st.kanaQuizItem = target;
+    st.kanaQuizTarget = target;
     st.kanaQuizOptions = opts;
-    st.kanaQuizAnswered = false;
-    if (st.kanaQuizMode === 'audio') speakJp(target.hira, 0.85);
     renderKanaQuiz();
+    speakJp(target.hira, 0.85);
   }
 
   function renderKanaQuiz() {
-    if (!st.kanaQuizItem) { nextKanaQuizQuestion(); return; }
-    const q = st.kanaQuizItem;
-    const acc = st.kanaTotal > 0 ? Math.round((st.kanaCorrect / st.kanaTotal) * 100) : 100;
-    const missTotal = Object.values(st.kanaMissMap).filter((n) => n > 0).length;
+    if (!st.kanaQuizTarget) { nextKanaQuizQuestion(); return; }
+    const t = st.kanaQuizTarget;
+    el.kanaQuizWrap.textContent = '';
 
-    let promptHtml = '';
-    if (st.kanaQuizMode === 'audio') {
-      promptHtml = `<button type="button" id="btn-kq-replay" class="orb-btn is-play kq-play-btn">再听一遍发音</button><div class="kq-sub">听发音选出对应的平/片假名（答错项会自动加权复抽）</div>`;
-    } else if (st.kanaQuizMode === 'hira2kata') {
-      promptHtml = `<div class="kq-big">${q.hira}</div><div class="kq-sub">选出对应的片假名</div>`;
-    } else {
-      promptHtml = `<div class="kq-big">${st.kanaScript === 'kata' ? q.kata : q.hira}</div><div class="kq-sub">选出对应的罗马音</div>`;
-    }
+    const head = document.createElement('div');
+    head.className = 'quiz-head';
+    const stat = document.createElement('span');
+    stat.textContent = `听音选假名：正确 ${st.kanaQuizScore} / ${st.kanaQuizTotal}`;
+    const replayBtn = document.createElement('button');
+    replayBtn.type = 'button';
+    replayBtn.className = 'pill-btn is-coral';
+    replayBtn.textContent = '重播读音';
+    replayBtn.addEventListener('click', () => speakJp(t.hira, 0.85));
+    head.append(stat, replayBtn);
 
-    el.kanaQuizWrap.innerHTML = `
-      <div class="quiz-top-bar">
-        <div class="segmented-control">
-          <button type="button" class="seg-tab ${st.kanaQuizMode === 'audio' ? 'is-active' : ''}" data-kqm="audio">听音辨假名</button>
-          <button type="button" class="seg-tab ${st.kanaQuizMode === 'hira2kata' ? 'is-active' : ''}" data-kqm="hira2kata">平→片互测</button>
-          <button type="button" class="seg-tab ${st.kanaQuizMode === 'kana2romaji' ? 'is-active' : ''}" data-kqm="kana2romaji">假名→罗马音</button>
-        </div>
-        <div class="quiz-stat">连对 <strong>${st.kanaStreak}</strong> / 正确率 <strong>${acc}%</strong> / 错题池 <strong>${missTotal}</strong></div>
-      </div>
-      <div class="quiz-prompt-box">${promptHtml}</div>
-      <div class="quiz-options-grid" id="kq-options"></div>
-      <div class="quiz-feedback" id="kq-feedback"></div>
-    `;
+    const prompt = document.createElement('div');
+    prompt.className = 'quiz-prompt';
+    prompt.textContent = `选出读音 [${t.romaji}] 对应的假名`;
 
-    el.kanaQuizWrap.querySelectorAll('[data-kqm]').forEach((b) => {
-      b.addEventListener('click', () => { st.kanaQuizMode = b.getAttribute('data-kqm'); nextKanaQuizQuestion(); });
-    });
-    const replayBtn = el.kanaQuizWrap.querySelector('#btn-kq-replay');
-    if (replayBtn) replayBtn.addEventListener('click', () => speakJp(q.hira, 0.85));
+    const grid = document.createElement('div');
+    grid.className = 'quiz-options';
+    const fb = document.createElement('div');
+    fb.className = 'quiz-feedback';
 
-    const optWrap = el.kanaQuizWrap.querySelector('#kq-options');
-    const fb = el.kanaQuizWrap.querySelector('#kq-feedback');
     st.kanaQuizOptions.forEach((opt) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'quiz-opt-btn';
-      btn.textContent = st.kanaQuizMode === 'kana2romaji' ? opt.romaji : (st.kanaQuizMode === 'hira2kata' ? opt.kata : `${opt.hira} / ${opt.kata}`);
+      btn.textContent = st.kanaScript === 'kata' ? opt.kata : (st.kanaScript === 'both' ? `${opt.hira} / ${opt.kata}` : opt.hira);
       btn.addEventListener('click', () => {
-        if (st.kanaQuizAnswered) return;
-        st.kanaQuizAnswered = true;
-        st.kanaTotal++;
-        if (opt.hira === q.hira) {
-          st.kanaCorrect++;
-          st.kanaStreak++;
-          if (st.kanaMissMap[q.hira] > 0) { st.kanaMissMap[q.hira] = Math.max(0, st.kanaMissMap[q.hira] - 1); saveMissMap(); }
+        if (grid.dataset.answered) return;
+        grid.dataset.answered = '1';
+        st.kanaQuizTotal++;
+        if (opt.hira === t.hira) {
+          st.kanaQuizScore++;
+          if (st.kanaMissMap[t.hira] > 0) { st.kanaMissMap[t.hira]--; saveMissMap(); }
           btn.classList.add('is-correct');
-          fb.innerHTML = `<span class="fb-ok">回答正确：${q.hira} / ${q.kata} (${q.romaji})，${q.tip}</span><button type="button" class="pill-btn" id="btn-kq-next">下一题</button>`;
+          fb.textContent = `正确：${t.hira} / ${t.kata}（${t.origin}）`;
         } else {
-          st.kanaStreak = 0;
-          st.kanaMissMap[q.hira] = (st.kanaMissMap[q.hira] || 0) + 1;
+          st.kanaMissMap[t.hira] = (st.kanaMissMap[t.hira] || 0) + 1;
           saveMissMap();
           btn.classList.add('is-wrong');
-          fb.innerHTML = `<span class="fb-err">正确答案是 ${q.hira} / ${q.kata} (${q.romaji})，字源 ${q.origin}，${q.tip}</span><button type="button" class="pill-btn" id="btn-kq-next">下一题</button>`;
+          fb.textContent = `正确答案是 ${t.hira} / ${t.kata}（${t.origin}）`;
         }
-        speakJp(q.hira, 0.9);
-        const nextBtn = fb.querySelector('#btn-kq-next');
-        if (nextBtn) nextBtn.addEventListener('click', nextKanaQuizQuestion);
+        setTimeout(nextKanaQuizQuestion, 1100);
       });
-      optWrap.appendChild(btn);
+      grid.appendChild(btn);
     });
+
+    el.kanaQuizWrap.append(head, prompt, grid, fb);
   }
 
-  // ==================== 模块 2：Pitch Accent 动态折线图与扩容词库 ====================
   function renderPitchSection() {
-    const morae = JP.splitMorae(st.pitchKana);
+    el.pitchInput.value = st.pitchText;
+    const morae = JP.splitMorae(st.pitchText);
     const n = morae.length;
-    if (st.pitchAccent > n) st.pitchAccent = 0;
+    const parsedAcc = JP.parseAccentValue(st.pitchAccent);
+    const clampedAcc = parsedAcc === null ? null : Math.max(0, Math.min(n, parsedAcc));
+    st.pitchAccent = clampedAcc;
 
-    el.pitchAccentBar.innerHTML = '';
-    for (let k = 0; k <= Math.min(n, 7); k++) {
+    el.pitchAccentBar.textContent = '';
+    // 显式提供「未知（待确认）」按钮，杜绝强制落回 0 型（P0-3）
+    const unkBtn = document.createElement('button');
+    unkBtn.type = 'button';
+    unkBtn.className = 'mini-pill' + (clampedAcc === null ? ' is-active-toggle' : '');
+    unkBtn.textContent = '待确认';
+    unkBtn.addEventListener('click', () => { st.pitchAccent = null; renderPitchSection(); });
+    el.pitchAccentBar.appendChild(unkBtn);
+
+    for (let a = 0; a <= n; a++) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'mini-pill' + (st.pitchAccent === k ? ' is-active-toggle' : '');
-      btn.textContent = k === 0 ? '0型 平板' : (k === 1 ? '1型 头高' : (k === n ? `${k}型 尾高` : `${k}型 中高`));
-      btn.addEventListener('click', () => {
-        st.pitchAccent = k;
-        st.pitchLabel = st.pitchKana;
-        st.pitchNote = '手动切换核型观察每拍与助词「が」的高低变化，可试听或送入主舞台跟读。';
-        renderPitchSection();
-      });
+      btn.className = 'mini-pill' + (a === clampedAcc ? ' is-active-toggle' : '');
+      btn.textContent = a === 0 ? '0型 平板' : (a === 1 ? '1型 头高' : (a === n ? `${a}型 尾高` : `${a}型 中高`));
+      btn.addEventListener('click', () => { st.pitchAccent = a; renderPitchSection(); });
       el.pitchAccentBar.appendChild(btn);
     }
 
-    const pat = JP.computePitchPattern(morae, st.pitchAccent);
-    el.pitchTypeTitle.textContent = n > 0 ? `${st.pitchLabel}（共 ${n} 拍，${pat.typeName}）` : '请输入假名查看标准拍调折线';
-    el.pitchNoteText.textContent = st.pitchNote;
-    el.pitchSvgBox.innerHTML = buildPitchSvg(pat);
+    const pat = JP.computePitchPattern(morae, clampedAcc);
+    el.pitchTypeTitle.textContent = n === 0
+      ? '请输入日语假名'
+      : (pat.unknown ? `${st.pitchText}（共 ${n} 拍，声调待确认）` : `${st.pitchText}（共 ${n} 拍，${pat.typeName}）`);
+
+    if (pat.unknown) {
+      el.pitchSvgBox.textContent = '';
+      const msg = document.createElement('div');
+      msg.className = 'empty-tip';
+      msg.textContent = '该词声调尚未确认，暂不生成标准声调折线与推测式拍调合成。你仍可点击「朗读单词」或观察真人原声音高曲线。';
+      el.pitchSvgBox.appendChild(msg);
+      el.pitchNote.textContent = '确认词典声调编号后，可点上方 0型 / 1型 / N型 按钮查看标准折线。';
+      el.btnPitchSynth.disabled = true;
+      el.btnPitchSendStage.disabled = true;
+    } else {
+      el.pitchSvgBox.innerHTML = buildPitchSvg(pat);
+      el.pitchNote.textContent = n > 0
+        ? `高低走向：${pat.levels.join('-')}（接助词「が」为 ${pat.particleLevel}）。可听拍调合成或送入精听跟读。`
+        : '';
+      el.btnPitchSynth.disabled = n === 0;
+      el.btnPitchSendStage.disabled = n === 0;
+    }
+
+    renderPitchLexicon();
   }
 
   function buildPitchSvg(pat) {
-    const n = pat.morae.length;
-    if (n === 0) return '<div class="empty-tip">在上方输入平假名或片假名，如 はし / ありがとう / コーヒー</div>';
-
-    const stepX = Math.max(54, Math.min(76, Math.floor(560 / (n + 1))));
+    if (!pat || pat.unknown || !pat.morae || pat.morae.length === 0) return '';
+    const count = pat.morae.length;
+    const step = 62;
     const padX = 44;
-    const width = padX * 2 + stepX * n;
-    const height = 148;
-    const yHigh = 42;
-    const yLow = 94;
+    const w = Math.max(320, padX * 2 + count * step);
+    const h = 136;
+    const yH = 38;
+    const yL = 86;
 
     const pts = pat.morae.map((m, i) => ({
-      x: padX + i * stepX,
-      y: pat.levels[i] === 'H' ? yHigh : yLow,
-      text: m,
-      level: pat.levels[i],
-      isDrop: pat.dropAfter === i,
+      x: padX + i * step,
+      y: pat.levels[i] === 'H' ? yH : yL,
+      label: m,
+      lv: pat.levels[i],
     }));
-    const pPt = { x: padX + n * stepX, y: pat.particleLevel === 'H' ? yHigh : yLow };
-    const mainPoly = pts.map((p) => `${p.x},${p.y}`).join(' ');
-    const lastPt = pts[pts.length - 1];
+    const px = padX + count * step;
+    const py = pat.particleLevel === 'H' ? yH : yL;
+
+    const polyPoints = pts.map((p) => `${p.x},${p.y}`).join(' ');
+    const last = pts[pts.length - 1];
 
     let nodesSvg = '';
     pts.forEach((p, idx) => {
+      const isDrop = idx === pat.dropAfter;
       nodesSvg += `
-        <circle cx="${p.x}" cy="${p.y}" r="6.5" class="pa-node ${p.isDrop ? 'is-kernel' : ''}" />
-        ${p.isDrop ? `<path d="M${p.x + 10},${p.y - 11} h7 v12" class="pa-kernel-mark" />` : ''}
-        <text x="${p.x}" y="128" text-anchor="middle" class="pa-mora-text">${p.text}</text>
-        <text x="${p.x}" y="18" text-anchor="middle" class="pa-hl-tag">${idx + 1} ${p.level}</text>
+        <circle cx="${p.x}" cy="${p.y}" r="8" fill="${isDrop ? 'var(--accent)' : 'var(--bg-glass-strong)'}" stroke="var(--accent)" stroke-width="2.6" />
+        <text x="${p.x}" y="${p.y - 16}" text-anchor="middle" font-size="11" font-weight="600" fill="${p.lv === 'H' ? 'var(--accent)' : 'var(--ink-muted)'}">${p.lv}</text>
+        <text x="${p.x}" y="122" text-anchor="middle" font-size="16" font-weight="600" fill="var(--ink)">${p.label}</text>
       `;
     });
 
-    const particleSvg = `
-      <line x1="${lastPt.x}" y1="${lastPt.y}" x2="${pPt.x}" y2="${pPt.y}" class="pa-particle-line" />
-      <circle cx="${pPt.x}" cy="${pPt.y}" r="6" class="pa-particle-node" />
-      <text x="${pPt.x}" y="128" text-anchor="middle" class="pa-particle-text">(が)</text>
-      <text x="${pPt.x}" y="18" text-anchor="middle" class="pa-hl-tag">助词 ${pat.particleLevel}</text>
+    nodesSvg += `
+      <line x1="${last.x}" y1="${last.y}" x2="${px}" y2="${py}" stroke="var(--ink-muted)" stroke-width="2.2" stroke-dasharray="5 4" />
+      <circle cx="${px}" cy="${py}" r="6.5" fill="none" stroke="var(--ink-muted)" stroke-width="2" />
+      <text x="${px}" y="${py - 14}" text-anchor="middle" font-size="11" fill="var(--ink-muted)">${pat.particleLevel}</text>
+      <text x="${px}" y="122" text-anchor="middle" font-size="14" fill="var(--ink-muted)">(が)</text>
     `;
 
     return `
-      <svg class="pitch-diagram-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet">
-        <line x1="16" y1="${yHigh}" x2="${width - 16}" y2="${yHigh}" class="pa-guide" />
-        <line x1="16" y1="${yLow}" x2="${width - 16}" y2="${yLow}" class="pa-guide" />
-        <polyline points="${mainPoly}" class="pa-main-line" />
-        ${particleSvg}
+      <svg class="pitch-diagram-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="日语拍调折线图">
+        <line x1="20" y1="${yH}" x2="${w - 20}" y2="${yH}" stroke="var(--border)" stroke-dasharray="3 4" />
+        <line x1="20" y1="${yL}" x2="${w - 20}" y2="${yL}" stroke="var(--border)" stroke-dasharray="3 4" />
+        <polyline points="${polyPoints}" fill="none" stroke="var(--accent)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
         ${nodesSvg}
       </svg>
     `;
   }
 
   function renderPitchLexicon() {
-    el.pitchLexiconWrap.innerHTML = '';
-    const q = st.pitchQuery.trim().toLowerCase();
-    const list = getAllPitchLexicon().filter((e) => !q || `${e.kanji}${e.kana}${e.meaning}${e.group}`.toLowerCase().includes(q));
-    if (list.length === 0) {
-      el.pitchLexiconWrap.innerHTML = '<div class="empty-tip">未找到匹配词条，可切至「扩充库」手动添加或查词入库。</div>';
+    el.pitchLexiconWrap.textContent = '';
+    const q = st.pitchSearch.trim().toLowerCase();
+    const list = getAllPitchLexicon().filter((it) => {
+      if (!q) return true;
+      return `${it.kanji}${it.kana}${it.meaning}${it.group || ''}${it.note || ''}`.toLowerCase().includes(q);
+    });
+
+    list.forEach((item) => {
+      const acc = JP.parseAccentValue(item.accent);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'lexicon-card' + (st.pitchText === item.kana && st.pitchAccent === acc ? ' is-active' : '');
+
+      const top = document.createElement('div');
+      top.className = 'lex-top';
+      const strong = document.createElement('strong');
+      strong.textContent = item.kanji;
+      const badge = document.createElement('span');
+      badge.className = 'lex-acc';
+      badge.textContent = acc === null ? '待确认' : `${acc}型`;
+      top.append(strong, badge);
+
+      const kana = document.createElement('div');
+      kana.className = 'lex-kana';
+      kana.textContent = item.kana;
+
+      const mean = document.createElement('div');
+      mean.className = 'lex-mean';
+      mean.textContent = item.meaning;
+
+      const note = document.createElement('div');
+      note.className = 'lex-note';
+      note.textContent = item.needsAccentReview
+        ? `${item.note || ''}（历史记录，建议复核声调）`
+        : (item.note || '');
+
+      card.append(top, kana, mean, note);
+      card.addEventListener('click', () => {
+        st.pitchText = item.kana;
+        st.pitchAccent = acc;
+        renderPitchSection();
+        if (acc !== null) {
+          const pat = JP.computePitchPattern(JP.splitMorae(item.kana), acc);
+          playSynthesizedPitch(item.kanji, pat.morae, pat.levels, pat.particleLevel);
+        } else {
+          speakJp(item.kana, 0.9);
+        }
+      });
+      el.pitchLexiconWrap.appendChild(card);
+    });
+  }
+
+  function renderVerbSection() {
+    el.verbInput.value = st.verbText;
+    el.verbGroupSelect.value = st.verbGroup;
+    el.btnVerbQuiz.textContent = st.verbQuizMode ? '返回活用推导' : '动词变形自测';
+    el.btnVerbQuiz.classList.toggle('is-coral', st.verbQuizMode);
+    el.verbStudyWrap.hidden = st.verbQuizMode;
+    el.verbQuizWrap.hidden = !st.verbQuizMode;
+
+    if (st.verbQuizMode) {
+      renderVerbQuiz();
       return;
     }
-    list.forEach((entry) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'lex-chip';
-      btn.innerHTML = `<span class="lex-word">${entry.kanji}${entry.custom ? ' <em>自建</em>' : ''}</span><span class="lex-meta">${entry.kana} / ${entry.accent}型 / ${entry.meaning}</span>`;
-      btn.addEventListener('click', () => {
-        st.pitchKana = entry.kana;
-        st.pitchAccent = entry.accent;
-        st.pitchLabel = `${entry.kanji}（${entry.meaning}）`;
-        st.pitchNote = entry.note || `${entry.accent}型`;
-        el.pitchInput.value = entry.kana;
-        renderPitchSection();
-        const pat = JP.computePitchPattern(JP.splitMorae(entry.kana), entry.accent);
-        playSynthesizedPitch(st.pitchLabel, pat.morae, pat.levels, pat.particleLevel);
-      });
-      el.pitchLexiconWrap.appendChild(btn);
-    });
-  }
 
-  // ==================== 模块 3：动词活用推导与自测 ====================
-  function renderVerbSection() {
-    if (el.verbStudyWrap) el.verbStudyWrap.hidden = st.verbQuizOpen;
-    el.verbQuizWrap.hidden = !st.verbQuizOpen;
-    el.btnVerbQuizToggle.classList.toggle('is-active-toggle', st.verbQuizOpen);
-    el.btnVerbQuizToggle.textContent = st.verbQuizOpen ? '返回活用推导' : '动词变形自测';
-
-    if (st.verbQuizOpen) { renderVerbQuiz(); return; }
-
+    el.verbFormsGrid.textContent = '';
     try {
-      const grp = st.verbGroup === 'auto' ? undefined : st.verbGroup;
-      const res = JP.conjugateVerb(st.verbKana, grp);
-      el.verbMetaLine.textContent = `${st.verbKanji || res.dict} / ${res.groupLabel}${st.verbTip ? `，${st.verbTip}` : ''}`;
-
-      el.verbFormsGrid.innerHTML = '';
+      const res = JP.conjugateVerb(st.verbText, st.verbGroup);
+      el.verbMeta.textContent = `辞书形「${res.dict}」判定为：${res.groupLabel}`;
       res.forms.forEach((f) => {
-        const row = document.createElement('div');
-        row.className = 'verb-form-item';
-        row.innerHTML = `
-          <div class="vf-top">
-            <span class="vf-name">${f.name}</span>
-            <button type="button" class="mini-pill vf-speak" title="朗读该形态">朗读</button>
-          </div>
-          <div class="vf-result">${f.result}</div>
-          <div class="vf-rule">${f.rule}</div>
-        `;
-        row.querySelector('.vf-speak').addEventListener('click', () => speakJp(f.result, 0.9));
-        el.verbFormsGrid.appendChild(row);
+        const box = document.createElement('div');
+        box.className = 'verb-form-card';
+        const head = document.createElement('div');
+        head.className = 'vf-head';
+        const strong = document.createElement('strong');
+        strong.textContent = f.name;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mini-pill';
+        btn.textContent = '朗读';
+        btn.addEventListener('click', () => speakJp(f.result, 0.88));
+        head.append(strong, btn);
+
+        const resEl = document.createElement('div');
+        resEl.className = 'vf-result';
+        resEl.textContent = f.result;
+        const usageEl = document.createElement('div');
+        usageEl.className = 'vf-usage';
+        usageEl.textContent = f.usage;
+        const ruleEl = document.createElement('div');
+        ruleEl.className = 'vf-rule';
+        ruleEl.textContent = f.rule;
+
+        box.append(head, resEl, usageEl, ruleEl);
+        el.verbFormsGrid.appendChild(box);
       });
     } catch (err) {
-      el.verbMetaLine.textContent = err.message;
-      el.verbFormsGrid.innerHTML = '';
+      el.verbMeta.textContent = err.message;
     }
-  }
 
-  function renderVerbPresets() {
-    el.verbPresetsWrap.innerHTML = '';
+    el.verbPresetsWrap.textContent = '';
     getAllVerbs().forEach((v) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'mini-pill';
-      btn.textContent = `${v.kanji} (${v.meaning})`;
-      btn.addEventListener('click', () => {
-        st.verbKana = v.kana;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-pill' + (st.verbText === v.kana ? ' is-active-toggle' : '');
+      b.textContent = `${v.kanji} (${v.meaning})`;
+      b.addEventListener('click', () => {
+        st.verbText = v.kana;
         st.verbGroup = v.group;
-        st.verbKanji = `${v.kanji}（${v.kana}，${v.meaning}）`;
-        st.verbTip = v.tip || '';
-        el.verbInput.value = v.kana;
-        el.verbGroupSelect.value = v.group;
         renderVerbSection();
-        speakJp(v.kana, 0.9);
+        speakJp(v.kana, 0.88);
       });
-      el.verbPresetsWrap.appendChild(btn);
+      el.verbPresetsWrap.appendChild(b);
     });
-  }
-
-  function buildVerbDistractors(verbObj, formKey, correctText) {
-    const stem = verbObj.kana.slice(0, -1);
-    const pool = new Set();
-    if (formKey === 'te') ['って', 'んで', 'いて', 'いで', 'して', 'て'].forEach((s) => pool.add(stem + s));
-    else if (formKey === 'ta') ['った', 'んだ', 'いた', 'いだ', 'した', 'た'].forEach((s) => pool.add(stem + s));
-    else if (formKey === 'nai') ['わない', 'あない', 'らない', 'かない', 'まない', 'ない', 'きない', 'こない'].forEach((s) => pool.add(stem + s));
-    else if (formKey === 'masu') ['います', 'ります', 'きます', 'みます', 'ます', 'します'].forEach((s) => pool.add(stem + s));
-    else ['える', 'られる', 'れる', 'よう', 'おう', 'できる'].forEach((s) => pool.add(stem + s));
-    pool.delete(correctText);
-    return [correctText, ...Array.from(pool).sort(() => Math.random() - 0.5).slice(0, 3)].sort(() => Math.random() - 0.5);
   }
 
   function nextVerbQuiz() {
-    const pool = getAllVerbs();
-    const v = pool[Math.floor(Math.random() * pool.length)];
+    const verbs = getAllVerbs();
+    const v = verbs[Math.floor(Math.random() * verbs.length)];
     const conj = JP.conjugateVerb(v.kana, v.group);
     const targetForms = conj.forms.filter((f) => ['masu', 'te', 'ta', 'nai', 'potential'].includes(f.key));
     const f = targetForms[Math.floor(Math.random() * targetForms.length)];
-    st.verbQuizQ = { verb: v, form: f, options: buildVerbDistractors(v, f.key, f.result) };
-    st.verbQuizAnswered = false;
+    const wrong = [
+      v.kana.slice(0, -1) + 'て',
+      v.kana.slice(0, -1) + 'ない',
+      v.kana.slice(0, -1) + 'ます',
+      v.kana.slice(0, -1) + 'んで',
+      v.kana.slice(0, -1) + 'って',
+    ].filter((x) => x !== f.result);
+    const opts = [f.result, ...Array.from(new Set(wrong)).slice(0, 3)].sort(() => Math.random() - 0.5);
+    st.verbQuizQ = { v, conj, f, opts };
     renderVerbQuiz();
   }
 
   function renderVerbQuiz() {
     if (!st.verbQuizQ) { nextVerbQuiz(); return; }
-    const { verb, form, options } = st.verbQuizQ;
-    el.verbQuizWrap.innerHTML = `
-      <div class="quiz-top-bar">
-        <span class="filmstrip-title">随机动词活用自测（含你扩充的自定义动词）</span>
-        <span class="quiz-stat">当前连对 <strong>${st.verbStreak}</strong></span>
-      </div>
-      <div class="quiz-prompt-box">
-        <div class="kq-big">${verb.kanji} <small>(${verb.kana})</small></div>
-        <div class="kq-sub">释义：${verb.meaning}，请选出它的 <strong>${form.name}</strong></div>
-      </div>
-      <div class="quiz-options-grid" id="vq-options"></div>
-      <div class="quiz-feedback" id="vq-feedback"></div>
-    `;
+    const { v, conj, f, opts } = st.verbQuizQ;
+    el.verbQuizWrap.textContent = '';
 
-    const optWrap = el.verbQuizWrap.querySelector('#vq-options');
-    const fb = el.verbQuizWrap.querySelector('#vq-feedback');
-    options.forEach((opt) => {
+    const head = document.createElement('div');
+    head.className = 'quiz-head';
+    const stat = document.createElement('span');
+    stat.textContent = `动词变形自测：正确 ${st.verbQuizScore} / ${st.verbQuizTotal}`;
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'mini-pill';
+    nextBtn.textContent = '换一题';
+    nextBtn.addEventListener('click', nextVerbQuiz);
+    head.append(stat, nextBtn);
+
+    const prompt = document.createElement('div');
+    prompt.className = 'quiz-prompt';
+    prompt.textContent = `「${v.kanji}（${v.kana} / ${v.meaning}）」的 ${f.name} 是？`;
+
+    const grid = document.createElement('div');
+    grid.className = 'quiz-options';
+    const fb = document.createElement('div');
+    fb.className = 'quiz-feedback';
+
+    opts.forEach((txt) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'quiz-opt-btn';
-      btn.textContent = opt;
+      btn.textContent = txt;
       btn.addEventListener('click', () => {
-        if (st.verbQuizAnswered) return;
-        st.verbQuizAnswered = true;
-        if (opt === form.result) {
-          st.verbStreak++;
+        if (grid.dataset.answered) return;
+        grid.dataset.answered = '1';
+        st.verbQuizTotal++;
+        if (txt === f.result) {
+          st.verbQuizScore++;
           btn.classList.add('is-correct');
-          fb.innerHTML = `<span class="fb-ok">正确：${form.result}（${form.rule}）</span><button type="button" class="pill-btn" id="btn-vq-next">下一题</button>`;
+          fb.textContent = `正确：${f.rule}（${conj.groupLabel}）`;
         } else {
-          st.verbStreak = 0;
           btn.classList.add('is-wrong');
-          fb.innerHTML = `<span class="fb-err">应为「${form.result}」：${form.rule}${verb.tip ? `（${verb.tip}）` : ''}</span><button type="button" class="pill-btn" id="btn-vq-next">下一题</button>`;
+          fb.textContent = `正确答案是「${f.result}」：${f.rule}`;
         }
-        speakJp(form.result, 0.9);
-        fb.querySelector('#btn-vq-next').addEventListener('click', nextVerbQuiz);
+        speakJp(f.result, 0.88);
+        setTimeout(nextVerbQuiz, 1400);
       });
-      optWrap.appendChild(btn);
+      grid.appendChild(btn);
     });
+
+    el.verbQuizWrap.append(head, prompt, grid, fb);
   }
 
-  // ==================== 模块 4：高频实用场景句卡 ====================
+  // ==================== 资料库：全部句卡库、查词（P0-3）与内容包 ====================
   function renderScenesSection() {
     const all = getAllScenes();
     const cats = ['全部', ...Array.from(new Set(all.map((s) => s.category)))];
     if (!cats.includes(st.sceneCat)) st.sceneCat = '全部';
 
-    el.sceneCatBar.innerHTML = '';
+    el.sceneCatBar.textContent = '';
     cats.forEach((c) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -691,12 +2313,15 @@
     const list = all.filter((s) => {
       if (st.sceneCat !== '全部' && s.category !== st.sceneCat) return false;
       if (!q) return true;
-      return `${s.jp}${s.kana}${s.romaji}${s.zh}${s.tip}`.toLowerCase().includes(q);
+      return `${s.jp}${s.kana}${s.romaji || ''}${s.zh}${s.tip || ''}`.toLowerCase().includes(q);
     });
 
-    el.sceneListWrap.innerHTML = '';
+    el.sceneListWrap.textContent = '';
     if (list.length === 0) {
-      el.sceneListWrap.innerHTML = '<div class="empty-tip">暂无匹配句卡，可切至「扩充库」添加或批量导入 JSON 内容包。</div>';
+      const empty = document.createElement('div');
+      empty.className = 'empty-tip';
+      empty.textContent = '暂无匹配句卡。';
+      el.sceneListWrap.appendChild(empty);
       return;
     }
 
@@ -705,192 +2330,225 @@
       row.className = 'scene-row';
       const clipKey = JP.makeSceneClipKey(s);
       const clipMeta = clipKey ? st.clipMetaMap.get(clipKey) : null;
-      const durBadge = clipMeta
-        ? `<span class="scene-audio-badge">真人原声${clipMeta.durationSec ? ` ${clipMeta.durationSec}s` : ''}</span>`
-        : '';
-      const bdHtml = (s.breakdown || []).map((b) => `<li><strong>${b.word}</strong><em>${b.role || ''}</em><span>${b.meaning || ''}</span></li>`).join('');
-      const audioBtnsHtml = clipMeta
-        ? `
-            <button type="button" class="mini-pill sc-real-play is-active-toggle">播真人</button>
-            <button type="button" class="mini-pill sc-real-slow">0.75× 慢播</button>
-            <button type="button" class="mini-pill sc-stage">送入舞台跟读</button>
-            <button type="button" class="mini-pill sc-bind-audio">重绑</button>
-            <button type="button" class="mini-pill sc-del-audio">删音频</button>
-          `
-        : `
-            <button type="button" class="mini-pill sc-read">朗读</button>
-            <button type="button" class="mini-pill sc-slow">0.75× 慢读</button>
-            <button type="button" class="mini-pill sc-bind-audio">绑真人音频</button>
-            <button type="button" class="mini-pill sc-stage">送入舞台跟读</button>
-          `;
 
-      row.innerHTML = `
-        <div class="scene-head">
-          <span class="scene-cat-tag">${s.category}${s.custom ? ' / 自建' : ''}${durBadge ? ' ' + durBadge : ''}</span>
-          <div class="scene-btns">${audioBtnsHtml}</div>
-        </div>
-        <div class="scene-jp">${s.jp}</div>
-        <div class="scene-kana">${s.kana}</div>
-        ${s.romaji ? `<div class="scene-romaji">${s.romaji}</div>` : ''}
-        <div class="scene-zh">${s.zh}</div>
-        <details class="scene-details">
-          <summary>展开逐词语法拆解与易错提示</summary>
-          ${bdHtml ? `<ul class="scene-bd-list">${bdHtml}</ul>` : ''}
-          <p class="scene-tip">${s.tip}</p>
-        </details>
-      `;
+      const head = document.createElement('div');
+      head.className = 'scene-head';
+      const catTag = document.createElement('span');
+      catTag.className = 'scene-cat-tag';
+      catTag.textContent = `${s.category}${clipMeta ? ` / 真人音频 ${clipMeta.durationSec || ''}s` : ''}`;
 
-      const bindBtn = row.querySelector('.sc-bind-audio');
-      if (bindBtn) {
-        bindBtn.addEventListener('click', () => {
-          st.pendingClipKey = clipKey;
-          if (el.fileSceneAudio) el.fileSceneAudio.click();
-        });
-      }
+      const btns = document.createElement('div');
+      btns.className = 'scene-btns';
 
-      if (clipMeta) {
-        row.querySelector('.sc-real-play').addEventListener('click', async () => {
-          const rec = AudioStore ? await AudioStore.getClip(clipKey) : null;
-          if (rec && rec.blob) playRealClipBlob(rec.blob, 1.0);
-          else toast('未读取到真人音频，请尝试重新绑定');
-        });
-        row.querySelector('.sc-real-slow').addEventListener('click', async () => {
-          const rec = AudioStore ? await AudioStore.getClip(clipKey) : null;
-          if (rec && rec.blob) playRealClipBlob(rec.blob, 0.75);
-          else toast('未读取到真人音频，请尝试重新绑定');
-        });
-        row.querySelector('.sc-del-audio').addEventListener('click', async () => {
-          if (AudioStore) await AudioStore.deleteClip(clipKey);
-          st.clipMetaMap.delete(clipKey);
-          renderScenesSection();
-          renderPackStats();
-          toast('已解除该句卡的真人音频绑定');
-        });
-      } else {
-        row.querySelector('.sc-read').addEventListener('click', () => speakJp(s.jp, 0.96));
-        row.querySelector('.sc-slow').addEventListener('click', () => speakJp(s.jp, 0.72));
-      }
+      const readBtn = document.createElement('button');
+      readBtn.type = 'button';
+      readBtn.className = 'mini-pill';
+      readBtn.textContent = clipMeta ? '播音频' : '朗读';
+      readBtn.addEventListener('click', async () => {
+        if (clipMeta) {
+          const rec = await AudioStore.getClip(clipKey);
+          if (rec && rec.blob) { playRealClipBlob(rec.blob, 1.0); return; }
+        }
+        speakJp(s.jp, 0.94);
+      });
 
-      row.querySelector('.sc-stage').addEventListener('click', async () => {
-        if (clipMeta && AudioStore && window.ShadowAppBridge && window.ShadowAppBridge.loadRealAudioClip) {
+      const bindBtn = document.createElement('button');
+      bindBtn.type = 'button';
+      bindBtn.className = 'mini-pill';
+      bindBtn.textContent = clipMeta ? '重绑音频' : '绑真人音频';
+      bindBtn.addEventListener('click', () => {
+        st.pendingBindTarget = { type: 'scene', key: clipKey };
+        el.fileSceneAudio.click();
+      });
+
+      const stageBtn = document.createElement('button');
+      stageBtn.type = 'button';
+      stageBtn.className = 'mini-pill';
+      stageBtn.textContent = '送入精听';
+      stageBtn.addEventListener('click', async () => {
+        if (clipMeta) {
           const rec = await AudioStore.getClip(clipKey);
           if (rec && rec.blob) {
-            const ok = await window.ShadowAppBridge.loadRealAudioClip({
+            setMainView('listen');
+            await window.ShadowAppBridge.loadRealAudioClip({
               key: clipKey,
-              title: `真人句卡：${s.jp.slice(0, 14)}`,
+              title: s.jp.slice(0, 14),
               note: `${s.jp}\n${s.zh}`,
-              hint: s.tip || '真人原声跟读，观察你的绿色轨迹与原声珊瑚橙线对齐程度',
+              hint: s.tip || '',
               blob: rec.blob,
             });
-            if (ok) {
-              setMainView('stage');
-              toast('已将真人原声句卡送入精听主舞台');
-              return;
-            }
+            return;
           }
         }
-        const morae = JP.splitMorae(s.pitchKana || s.kana.slice(0, 8));
-        const pat = JP.computePitchPattern(morae, s.pitchAccent || 0);
-        sendPitchToMainStage(`${s.pitchKana || s.jp.slice(0, 8)}（${s.zh}）`, pat, `${s.jp}（${s.tip}）`);
+        const pAcc = JP.parseAccentValue(s.pitchAccent);
+        if (pAcc === null) {
+          toast('该句无绑定原声且声调待确认，请先绑定音频再送入精听');
+          return;
+        }
+        const morae = JP.splitMorae(s.pitchKana || (s.kana || '').slice(0, 8));
+        const pat = JP.computePitchPattern(morae, pAcc);
+        if (pat.unknown) {
+          toast('声调待确认，请先绑定原声');
+          return;
+        }
+        sendPitchToMainStage(`${s.pitchKana || s.jp.slice(0, 8)}（${s.zh}）`, pat, `${s.jp}（${s.tip || ''}）`);
       });
+
+      btns.append(readBtn, bindBtn, stageBtn);
+      head.append(catTag, btns);
+
+      const jpEl = document.createElement('div');
+      jpEl.className = 'scene-jp';
+      jpEl.textContent = s.jp;
+
+      const zhEl = document.createElement('div');
+      zhEl.className = 'scene-zh';
+      zhEl.textContent = s.zh;
+
+      row.append(head, jpEl);
+      if (s.kana) {
+        const kEl = document.createElement('div');
+        kEl.className = 'scene-kana';
+        kEl.textContent = s.kana;
+        row.appendChild(kEl);
+      }
+      row.appendChild(zhEl);
+
+      if ((s.breakdown && s.breakdown.length > 0) || s.tip) {
+        const det = document.createElement('details');
+        det.className = 'scene-details';
+        const sum = document.createElement('summary');
+        sum.textContent = '展开拆解与提示';
+        det.appendChild(sum);
+        if (Array.isArray(s.breakdown) && s.breakdown.length > 0) {
+          const ul = document.createElement('ul');
+          ul.className = 'scene-bd-list';
+          s.breakdown.forEach((b) => {
+            const li = document.createElement('li');
+            const stEl = document.createElement('strong');
+            stEl.textContent = b.word || '';
+            const em = document.createElement('em');
+            em.textContent = b.role || '';
+            const sp = document.createElement('span');
+            sp.textContent = b.meaning || '';
+            li.append(stEl, em, sp);
+            ul.appendChild(li);
+          });
+          det.appendChild(ul);
+        }
+        if (s.tip) {
+          const tipP = document.createElement('p');
+          tipP.className = 'scene-tip';
+          tipP.textContent = s.tip;
+          det.appendChild(tipP);
+        }
+        row.appendChild(det);
+      }
+
       el.sceneListWrap.appendChild(row);
     });
   }
 
   function sendPitchToMainStage(label, pat, hint) {
+    if (!pat || pat.unknown) {
+      toast('声调待确认，暂不生成推测式声调曲线');
+      return;
+    }
     if (!window.ShadowAppBridge || !window.ShadowAppBridge.loadCustomPack) return;
     const customPack = Demo.buildCustomPitchPractice(label, pat.morae, pat.levels, pat.particleLevel, hint);
     window.ShadowAppBridge.loadCustomPack(customPack);
-    setMainView('stage');
-    toast(`已将「${label}」声调曲线送入精听主舞台`);
+    setMainView('listen');
+    toast(`已将「${label}」合成拍调送入精听（临时合成示范）`);
   }
 
-  // ==================== 模块 5：内容库管理、手录、热更新与在线查词 ====================
   function renderPackStats() {
-    const pAll = getAllPitchLexicon().length;
-    const vAll = getAllVerbs().length;
-    const sAll = getAllScenes().length;
-    const cTotal = st.customPack.pitch.length + st.customPack.verbs.length + st.customPack.scenes.length;
-    const realClips = st.clipMetaMap.size;
-    el.packStats.innerHTML = `
-      <span>当前可用总量：<strong>${pAll}</strong> 声调词 / <strong>${vAll}</strong> 动词 / <strong>${sAll}</strong> 场景句卡</span>
-      <span class="kana-info-origin">自建与扩充 ${cTotal} 条，已挂载真人原声 ${realClips} 句（全部仅存本机）</span>
-    `;
+    el.packStats.textContent =
+      `资料库词条：声调词 ${getAllPitchLexicon().length} / 动词 ${getAllVerbs().length} / 句卡 ${getAllScenes().length} / 已订阅源 ${st.subscriptions.length}`;
+    el.btnToggleAutoSync.textContent = `启动自动同步：${st.autoSync ? '开' : '关'}`;
   }
 
   function renderSubscriptions() {
-    if (el.btnToggleAutoSync) {
-      el.btnToggleAutoSync.textContent = st.autoSync ? '启动自动同步：开' : '启动自动同步：关';
-      el.btnToggleAutoSync.classList.toggle('is-active-toggle', st.autoSync);
-    }
-    if (!el.subListWrap) return;
-    el.subListWrap.innerHTML = '';
+    el.subList.textContent = '';
     if (st.subscriptions.length === 0) {
-      el.subListWrap.innerHTML = '<div class="pack-sub-note">尚未保存远程订阅源，粘贴任意公开 HTTPS .json 链接点击「拉取并订阅」即可跨设备同步更新。</div>';
+      const empty = document.createElement('div');
+      empty.className = 'empty-tip';
+      empty.textContent = '暂无已订阅的远程内容包。';
+      el.subList.appendChild(empty);
       return;
     }
     st.subscriptions.forEach((sub) => {
       const row = document.createElement('div');
-      row.className = 'sub-item';
-      const timeText = sub.lastSyncedAt ? sub.lastSyncedAt.replace('T', ' ').slice(0, 16) : '未同步';
-      row.innerHTML = `
-        <div class="sub-item-info">
-          <div class="sub-item-name">${sub.name}</div>
-          <div class="sub-item-meta">${sub.url}（上次同步 ${timeText}，新增 ${sub.lastAdded} 条）</div>
-        </div>
-        <div class="sub-item-actions">
-          <button type="button" class="mini-pill sub-sync-one">立即更新</button>
-          <button type="button" class="mini-pill sub-remove">移除</button>
-        </div>
-      `;
-      row.querySelector('.sub-sync-one').addEventListener('click', () => fetchAndSubscribe(sub.url, false));
-      row.querySelector('.sub-remove').addEventListener('click', () => {
+      row.className = 'sub-row';
+      const info = document.createElement('div');
+      info.className = 'sub-info';
+      const strong = document.createElement('strong');
+      strong.textContent = sub.name;
+      const urlSpan = document.createElement('span');
+      urlSpan.textContent = sub.url;
+      info.append(strong, urlSpan);
+
+      const act = document.createElement('div');
+      act.className = 'sub-group';
+      const syncBtn = document.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.className = 'mini-pill';
+      syncBtn.textContent = '立即同步';
+      syncBtn.addEventListener('click', () => fetchAndSubscribe(sub.url, false, sub.name));
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'mini-pill';
+      rmBtn.textContent = '取消订阅';
+      rmBtn.addEventListener('click', () => {
         st.subscriptions = st.subscriptions.filter((x) => x.url !== sub.url);
         saveSubscriptions();
         renderSubscriptions();
-        toast('已移除该订阅源');
+        renderPackStats();
       });
-      el.subListWrap.appendChild(row);
+
+      act.append(syncBtn, rmBtn);
+      row.append(info, act);
+      el.subList.appendChild(row);
     });
   }
 
-  async function loadBuiltinPacksCatalog() {
-    if (!el.builtinPacksWrap) return;
+  async function loadBuiltinPacksManifest() {
+    if (!el.builtinPacksRow) return;
     try {
-      const res = await fetch('./packs/manifest.json');
-      if (!res.ok) throw new Error('no manifest');
+      const res = await fetch('./packs/manifest.json', { cache: 'no-store' });
+      if (!res.ok) return;
       const data = await res.json();
-      const packs = Array.isArray(data && data.packs) ? data.packs : [];
-      el.builtinPacksWrap.innerHTML = '';
-      packs.forEach((pk) => {
+      const packs = Array.isArray(data.packs) ? data.packs : [];
+      el.builtinPacksRow.textContent = '';
+      packs.forEach((p) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'builtin-pack-chip';
-        btn.innerHTML = `<strong>+ ${pk.name}</strong><span>${pk.desc || ''}</span>`;
-        btn.addEventListener('click', () => fetchAndSubscribe(pk.url, false, pk.name));
-        el.builtinPacksWrap.appendChild(btn);
+        btn.className = 'mini-pill';
+        btn.textContent = `+ ${p.name}`;
+        btn.title = p.desc || p.url;
+        btn.addEventListener('click', () => fetchAndSubscribe(p.url, false, p.name));
+        el.builtinPacksRow.appendChild(btn);
       });
     } catch (_) {
-      el.builtinPacksWrap.innerHTML = '<span class="pack-sub-note">离线未加载到专题包清单，可直接拖入本地 .json 文件。</span>';
+      el.builtinPacksRow.textContent = '离线模式：仍可使用本机已有词库或导入本地 .json 内容包。';
     }
   }
 
   function mergePackPayload(rawJson, silent) {
     try {
-      const parsed = JP.normalizeContentPack(rawJson);
-      const res = JP.mergeCustomPacks(st.customPack, parsed);
+      const res = JP.mergeCustomPacks(st.customPack, rawJson);
       st.customPack = res.merged;
       saveCustomPack();
-      refreshAllContentViews();
+      if (st.mainView === 'library') refreshLibraryViews();
       if (!silent) {
         toast(res.addedTotal > 0
-          ? `成功合并入库 ${res.addedTotal} 条新内容（声调+${res.addedPitch} / 动词+${res.addedVerbs} / 句卡+${res.addedScenes}）`
-          : '内容包已校验，所含词条均已存在（已自动去重）');
+          ? `已合并内容包，新增 ${res.addedTotal} 条（个人进度未受影响）`
+          : '内容包已存在，无新增条目');
       }
-      return { ok: true, name: parsed.name, addedTotal: res.addedTotal };
+      return { ok: true, addedTotal: res.addedTotal, name: (typeof rawJson === 'object' && rawJson.name) || '' };
     } catch (err) {
-      if (!silent) toast(`导入失败：${err.message}`);
-      return { ok: false, error: err.message, addedTotal: 0 };
+      if (!silent) toast(`内容包解析失败：${err.message}`);
+      return { ok: false, addedTotal: 0 };
     }
   }
 
@@ -899,7 +2557,6 @@
     if (!u) { if (!silent) toast('请输入远程 JSON 网址'); return false; }
     try {
       localStorage.setItem(REMOTE_URL_KEY, u);
-      if (!silent) toast('正在拉取内容包...');
       const res = await fetch(u, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const txt = await res.text();
@@ -913,9 +2570,10 @@
       });
       saveSubscriptions();
       renderSubscriptions();
+      renderPackStats();
       return true;
     } catch (err) {
-      if (!silent) toast(`拉取失败：${err.message}（请确认链接支持跨域访问）`);
+      if (!silent) toast(`拉取失败：${err.message}`);
       return false;
     }
   }
@@ -936,135 +2594,143 @@
         if (merged.ok) {
           okCount++;
           totalAdded += merged.addedTotal;
-          st.subscriptions = JP.upsertSubscription(st.subscriptions, {
-            url: sub.url,
-            name: merged.name || sub.name,
-            lastSyncedAt: new Date().toISOString(),
-            lastAdded: merged.addedTotal,
-          });
         }
       } catch (_) {}
     }
-    saveSubscriptions();
-    renderSubscriptions();
     if (!silent) {
-      toast(totalAdded > 0
-        ? `已同步 ${okCount} 个订阅源，新增入库 ${totalAdded} 条`
-        : `已同步 ${okCount} 个订阅源，当前内容已是最新`);
-    } else if (totalAdded > 0) {
-      toast(`后台已自动同步订阅包，新增 ${totalAdded} 条学习内容`);
+      toast(totalAdded > 0 ? `已同步 ${okCount} 个订阅源，新增 ${totalAdded} 条` : `已同步 ${okCount} 个订阅源，已是最新`);
     }
-  }
-
-  async function importPackFile(file) {
-    if (!file) return;
-    try {
-      const txt = await file.text();
-      const res = mergePackPayload(txt);
-      if (res.ok) {
-        setMainView('jp');
-        setSubTab('packs');
-      }
-    } catch (_) {
-      toast('读取 JSON 文件失败');
-    }
-  }
-
-  async function saveStageClipAsScene(payload) {
-    if (!payload || !payload.wavBlob) return false;
-    const sc = JP.splitStageNoteToScene(payload.note, payload.hint, payload.sourceTitle);
-    const clipKey = JP.makeSceneClipKey(sc);
-    if (AudioStore && clipKey) {
-      try {
-        const meta = await AudioStore.saveClip(clipKey, payload.wavBlob, {
-          fileName: `${payload.sourceTitle || 'stage'}.wav`,
-          durationSec: payload.durationSec || 0,
-          mimeType: 'audio/wav',
-        });
-        st.clipMetaMap.set(clipKey, meta);
-      } catch (_) {}
-    }
-    mergePackPayload({ name: '精听真人收藏', scenes: [sc] }, true);
-    renderScenesSection();
-    renderPackStats();
-    toast(`已存为日语真人句卡（${payload.durationSec || 0}s 原声），可在「日语工坊 -> 句卡」慢放或复练`);
-    return true;
   }
 
   function renderOfflineDictFallback(q) {
-    const localHits = JP.searchOfflineLibrary(q, getAllPitchLexicon(), getAllVerbs(), getAllScenes());
-    const jishoUrl = `https://jisho.org/search/${encodeURIComponent(q)}`;
-    el.dictResults.innerHTML = '';
-
-    const noteBar = document.createElement('div');
-    noteBar.className = 'dict-fallback-bar';
-    noteBar.innerHTML = `
-      <span>当前离线或为纯静态托管，已改查本机词库（命中 ${localHits.length} 条）。</span>
-      <a class="dict-ext-link" href="${jishoUrl}" target="_blank" rel="noopener">打开 Jisho 网页查词</a>
-    `;
-    el.dictResults.appendChild(noteBar);
-
-    localHits.forEach((it) => {
+    const hits = JP.searchOfflineLibrary(q, getAllPitchLexicon(), getAllVerbs(), getAllScenes());
+    el.dictResults.textContent = '';
+    if (hits.length === 0) {
+      const tip = document.createElement('div');
+      tip.className = 'empty-tip';
+      tip.textContent = `当前未联网或在线查词暂不可用，本机库暂未检索到「${q}」。`;
+      el.dictResults.appendChild(tip);
+      return;
+    }
+    hits.forEach((it) => {
       const card = document.createElement('div');
       card.className = 'dict-row';
-      card.innerHTML = `
-        <div class="dict-main">
-          <div><strong>${it.word}</strong> <span class="dict-reading">${it.reading}</span> <span class="dict-jlpt">${it.jlpt}</span></div>
-          <div class="dict-gloss">${it.gloss}</div>
-        </div>
-        <div class="dict-actions">
-          <button type="button" class="mini-pill dict-speak">朗读</button>
-        </div>
-      `;
-      card.querySelector('.dict-speak').addEventListener('click', () => speakJp(it.reading || it.word, 0.9));
+      const main = document.createElement('div');
+      main.className = 'dict-main';
+      const line1 = document.createElement('div');
+      const stEl = document.createElement('strong');
+      stEl.textContent = it.word;
+      const readEl = document.createElement('span');
+      readEl.className = 'dict-reading';
+      readEl.textContent = ` ${it.reading || ''}`;
+      line1.append(stEl, readEl);
+      const gloss = document.createElement('div');
+      gloss.className = 'dict-gloss';
+      gloss.textContent = it.gloss;
+      main.append(line1, gloss);
+
+      const act = document.createElement('div');
+      act.className = 'dict-actions';
+      const spk = document.createElement('button');
+      spk.type = 'button';
+      spk.className = 'mini-pill';
+      spk.textContent = '朗读';
+      spk.addEventListener('click', () => speakJp(it.reading || it.word, 0.9));
+      act.appendChild(spk);
+
+      card.append(main, act);
       el.dictResults.appendChild(card);
     });
   }
 
   async function lookupOnlineDict() {
     const q = el.dictQuery.value.trim();
-    if (!q) return;
-    el.dictResults.innerHTML = '<div class="empty-tip">正在检索词典...</div>';
+    if (!q) { toast('请输入要查询的日语词'); return; }
+    el.dictResults.textContent = '正在查询...';
     try {
       const res = await fetch(`/api/jp-lookup?q=${encodeURIComponent(q)}`);
-      if (!res.ok) throw new Error('offline');
+      if (!res.ok) { renderOfflineDictFallback(q); return; }
       const data = await res.json();
       if (!data.ok || !Array.isArray(data.items) || data.items.length === 0) {
-        el.dictResults.innerHTML = '<div class="empty-tip">未查到相关词条，可换用假名或英文关键词重试。</div>';
+        renderOfflineDictFallback(q);
         return;
       }
-      el.dictResults.innerHTML = '';
+      el.dictResults.textContent = '';
       data.items.forEach((it) => {
         const card = document.createElement('div');
         card.className = 'dict-row';
-        const jlptBadge = it.jlpt ? `<span class="dict-jlpt">${it.jlpt}</span>` : '';
-        card.innerHTML = `
-          <div class="dict-main">
-            <div><strong>${it.word}</strong> <span class="dict-reading">${it.reading}</span> ${jlptBadge}</div>
-            <div class="dict-gloss">${it.gloss}</div>
-          </div>
-          <div class="dict-actions">
-            <button type="button" class="mini-pill dict-speak">朗读</button>
-            <button type="button" class="mini-pill dict-save-pitch">+ 声调库</button>
-            ${it.verbGroup ? '<button type="button" class="mini-pill dict-save-verb">+ 动词库</button>' : ''}
-          </div>
-        `;
-        card.querySelector('.dict-speak').addEventListener('click', () => speakJp(it.reading || it.word, 0.9));
-        card.querySelector('.dict-save-pitch').addEventListener('click', () => {
-          mergePackPayload({
-            name: '查词收藏',
-            pitch: [{ kanji: it.word, kana: it.reading || it.word, accent: 0, meaning: it.gloss.slice(0, 28), group: it.jlpt || '查词收藏', note: `在线查词收入（${it.pos || ''}）` }],
-          });
+
+        const main = document.createElement('div');
+        main.className = 'dict-main';
+        const line1 = document.createElement('div');
+        const stEl = document.createElement('strong');
+        stEl.textContent = it.word;
+        const readEl = document.createElement('span');
+        readEl.className = 'dict-reading';
+        readEl.textContent = ` ${it.reading || ''}`;
+        line1.append(stEl, readEl);
+        if (it.jlpt) {
+          const jEl = document.createElement('span');
+          jEl.className = 'dict-jlpt';
+          jEl.textContent = it.jlpt;
+          line1.appendChild(jEl);
+        }
+        const gloss = document.createElement('div');
+        gloss.className = 'dict-gloss';
+        gloss.textContent = `${it.gloss}（声调待确认）`;
+        main.append(line1, gloss);
+
+        const acts = document.createElement('div');
+        acts.className = 'dict-actions';
+
+        const spkBtn = document.createElement('button');
+        spkBtn.type = 'button';
+        spkBtn.className = 'mini-pill';
+        spkBtn.textContent = '朗读';
+        spkBtn.addEventListener('click', () => speakJp(it.reading || it.word, 0.9));
+
+        const saveWordBtn = document.createElement('button');
+        saveWordBtn.type = 'button';
+        saveWordBtn.className = 'mini-pill';
+        saveWordBtn.textContent = '+ 收入资料库';
+        saveWordBtn.addEventListener('click', () => {
+          // P0-3：未知声调严格存 null，绝不写 0 伪装平板型；无音频仅存资料库不直接建盲听卡
+          const m = mergePackPayload({
+            name: '查词收入',
+            pitch: [{
+              kanji: it.word,
+              kana: it.reading || it.word,
+              accent: null,
+              accentSource: 'lookup_unknown',
+              meaning: it.gloss.slice(0, 48),
+              group: it.jlpt || '查词资料库',
+              note: `在线查词收入（${it.pos || ''}，声调待确认）`,
+            }],
+          }, true);
+          if (m.addedTotal > 0) {
+            toast('已收入资料库（声调记为待确认），关联原声后可建盲听卡');
+          } else {
+            toast('资料库中已有该词的明确条目，未覆盖或重复写入');
+          }
         });
-        const vbBtn = card.querySelector('.dict-save-verb');
-        if (vbBtn) {
+
+        acts.append(spkBtn, saveWordBtn);
+
+        if (it.verbGroup) {
+          const vbBtn = document.createElement('button');
+          vbBtn.type = 'button';
+          vbBtn.className = 'mini-pill';
+          vbBtn.textContent = '+ 动词库';
           vbBtn.addEventListener('click', () => {
             mergePackPayload({
               name: '查词动词',
-              verbs: [{ kanji: it.word, kana: it.reading || it.word, group: it.verbGroup, meaning: it.gloss.slice(0, 22), tip: `${it.jlpt || ''} 在线查词收入` }],
+              verbs: [{ kanji: it.word, kana: it.reading || it.word, group: it.verbGroup, meaning: it.gloss.slice(0, 28), tip: `${it.jlpt || ''} 在线查词收入` }],
             });
           });
+          acts.appendChild(vbBtn);
         }
+
+        card.append(main, acts);
         el.dictResults.appendChild(card);
       });
     } catch (_) {
@@ -1072,250 +2738,296 @@
     }
   }
 
-  // ==================== 事件绑定 ====================
-  el.viewSwitchStage.addEventListener('click', () => setMainView('stage'));
-  el.viewSwitchJp.addEventListener('click', () => setMainView('jp'));
+  // ==================== 旧版幂等迁移与启动初始化 ====================
+  async function runLegacyMigrationCheck(showToastMsg) {
+    const legacyNotes = loadJson(LEGACY_NOTES_KEY, {});
+    const mig = StudyCore.migrateLegacyV1Data(st.studyState, {
+      customPack: st.customPack,
+      savedNotes: legacyNotes,
+      clipMetaMap: st.clipMetaMap,
+    });
+    const changed = mig.migratedScenes > 0 || mig.cleanedUnknownAccents > 0 || mig.flaggedUnverifiedKana > 0 || !st.studyState.migrations.legacyV1Done;
+    if (changed) {
+      st.customPack = mig.cleanedCustomPack;
+      saveCustomPack();
+      const cr = await StudyStore.commitState(mig.state);
+      if (cr.ok) st.studyState = mig.state;
+    }
+    if (showToastMsg) {
+      toast(`迁移核查完成：新增迁移 ${mig.migratedScenes} 条片段、修正历史未知声调 ${mig.cleanedUnknownAccents} 条、标记待核对假名 ${mig.flaggedUnverifiedKana} 条`);
+      renderBackupPane();
+    }
+  }
 
+  async function initApp() {
+    refreshJaVoice();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = refreshJaVoice;
+    }
+
+    if (AudioStore) {
+      try { st.clipMetaMap = await AudioStore.listAllMeta(); } catch (_) {}
+    }
+
+    const loaded = await StudyStore.loadState();
+    st.studyState = loaded.state || StudyCore.createEmptyStudyState();
+    await runLegacyMigrationCheck(false);
+
+    if (window.ShadowAppBridge && window.ShadowAppBridge.applyPreset) {
+      window.ShadowAppBridge.applyPreset(st.v02Prefs.preset);
+    }
+
+    el.remoteUrlInput.value = localStorage.getItem(REMOTE_URL_KEY) || '';
+    loadBuiltinPacksManifest();
+    if (st.autoSync && st.subscriptions.length > 0 && st.env.online) {
+      syncAllSubscriptions(true);
+    }
+
+    // 监听网络切换实时更新首页提示
+    window.addEventListener('online', () => { st.env.online = true; if (st.mainView === 'home') renderHome(); });
+    window.addEventListener('offline', () => { st.env.online = false; if (st.mainView === 'home') renderHome(); });
+
+    setMainView('home');
+  }
+
+  // ==================== 事件绑定 ====================
+  [el.desktopMainNav, el.mobileBottomNav].forEach((nav) => {
+    if (!nav) return;
+    nav.querySelectorAll('[data-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => setMainView(btn.getAttribute('data-nav')));
+    });
+  });
+
+  el.btnHomePrimary.addEventListener('click', () => {
+    const act = el.btnHomePrimary.dataset.action;
+    if (act === 'start_review') setMainView('review');
+    else if (act === 'resume_listen') resumeLastListenSession();
+    else openCuratedExampleInStage(JP.CURATED_V02_EXAMPLES[0], true);
+  });
+
+  el.btnHomeResume.addEventListener('click', () => resumeLastListenSession());
+  el.btnHomeImport.addEventListener('click', () => {
+    if (window.ShadowAppBridge && window.ShadowAppBridge.triggerImportMedia) {
+      window.ShadowAppBridge.triggerImportMedia();
+    }
+  });
+  el.btnHomeExamples.addEventListener('click', () => {
+    setMainView('library');
+    setLibSubTab('explore');
+  });
+
+  el.presetSelector.querySelectorAll('[data-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      st.v02Prefs.preset = btn.getAttribute('data-preset') === 'experienced' ? 'experienced' : 'beginner';
+      saveV02Prefs();
+      if (window.ShadowAppBridge && window.ShadowAppBridge.applyPreset) {
+        window.ShadowAppBridge.applyPreset(st.v02Prefs.preset);
+      }
+      renderHome();
+      toast(st.v02Prefs.preset === 'beginner'
+        ? '已切至「从第一句开始」提示预设（进度不变）'
+        : '已切至「从素材盲听开始」提示预设（进度不变）');
+    });
+  });
+
+  // 复习视图事件
+  el.inputDailyNewLimit.addEventListener('change', () => {
+    const v = Math.max(0, Math.min(50, Math.trunc(Number(el.inputDailyNewLimit.value) || 0)));
+    st.v02Prefs.dailyNewLimit = v;
+    saveV02Prefs();
+    prepareReviewSession(true);
+    renderReview();
+    updateDueBadges();
+  });
+
+  el.btnReviewUndo.addEventListener('click', undoLastReviewAction);
+
+  // 建卡模态框事件
+  el.btnCloseCardModal.addEventListener('click', () => { el.cardModal.hidden = true; });
+  el.btnCmCancel.addEventListener('click', () => { el.cardModal.hidden = true; });
+  el.cardModal.addEventListener('click', (e) => { if (e.target === el.cardModal) el.cardModal.hidden = true; });
+  el.cmTarget.addEventListener('input', updateCardModalPreviewAndDup);
+  el.cmPrompt.addEventListener('input', updateCardModalPreviewAndDup);
+  el.formCreateCard.addEventListener('submit', submitCreateCardForm);
+
+  // 备份模态框事件
+  el.btnCloseBackupModal.addEventListener('click', () => { el.backupModal.hidden = true; st.pendingBackupPayload = null; });
+  el.btnCancelRestoreBackup.addEventListener('click', () => { el.backupModal.hidden = true; st.pendingBackupPayload = null; });
+  el.btnConfirmRestoreBackup.addEventListener('click', confirmRestoreBackupAction);
+  el.btnExportFullBackup.addEventListener('click', exportFullBackupAction);
+  el.btnImportFullBackup.addEventListener('click', () => el.fileImportBackup.click());
+  el.fileImportBackup.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) handleImportBackupFile(f);
+    el.fileImportBackup.value = '';
+  });
+  el.btnRunMigrationCheck.addEventListener('click', () => runLegacyMigrationCheck(true));
+  el.btnVerifyStorageHealth.addEventListener('click', async () => {
+    const res = await StudyStore.commitState(st.studyState);
+    toast(res.persisted ? '检测通过：IndexedDB 本地持久化正常可用' : `当前存储状态：${res.status}（${res.reason}）`);
+  });
+
+  // 资料库子导航与查阅工具事件
   el.subTabs.querySelectorAll('[data-jp-sub]').forEach((btn) => {
-    btn.addEventListener('click', () => setSubTab(btn.getAttribute('data-jp-sub')));
+    btn.addEventListener('click', () => setLibSubTab(btn.getAttribute('data-jp-sub')));
+  });
+  el.toolsSubTabs.querySelectorAll('[data-tool-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => setToolSubTab(btn.getAttribute('data-tool-sub')));
   });
 
   el.kanaGroupSeg.querySelectorAll('[data-kg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      st.kanaGroup = btn.getAttribute('data-kg');
-      el.kanaGroupSeg.querySelectorAll('[data-kg]').forEach((b) => b.classList.toggle('is-active', b === btn));
-      if (st.kanaQuizOpen) nextKanaQuizQuestion();
-      else renderKanaSection();
-    });
+    btn.addEventListener('click', () => { st.kanaGroup = btn.getAttribute('data-kg'); st.kanaQuizTarget = null; renderKanaSection(); });
   });
-
   el.kanaScriptSeg.querySelectorAll('[data-ks]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      st.kanaScript = btn.getAttribute('data-ks');
-      el.kanaScriptSeg.querySelectorAll('[data-ks]').forEach((b) => b.classList.toggle('is-active', b === btn));
-      renderKanaSection();
-    });
+    btn.addEventListener('click', () => { st.kanaScript = btn.getAttribute('data-ks'); renderKanaSection(); });
   });
-
-  el.btnKanaQuizToggle.addEventListener('click', () => {
-    st.kanaQuizOpen = !st.kanaQuizOpen;
-    if (st.kanaQuizOpen) st.kanaQuizItem = null;
+  el.btnKanaQuiz.addEventListener('click', () => {
+    st.kanaQuizMode = !st.kanaQuizMode;
+    st.kanaQuizScore = 0; st.kanaQuizTotal = 0; st.kanaQuizTarget = null;
     renderKanaSection();
   });
 
-  el.pitchInput.value = st.pitchKana;
-  el.pitchInput.addEventListener('input', () => {
-    st.pitchKana = el.pitchInput.value.trim();
-    st.pitchLabel = st.pitchKana || '自定义词';
-    renderPitchSection();
+  el.pitchInput.addEventListener('input', () => { st.pitchText = el.pitchInput.value.trim(); renderPitchSection(); });
+  el.pitchSearch.addEventListener('input', () => { st.pitchSearch = el.pitchSearch.value; renderPitchLexicon(); });
+  el.btnPitchSynth.addEventListener('click', () => {
+    const pat = JP.computePitchPattern(JP.splitMorae(st.pitchText), st.pitchAccent);
+    if (pat.unknown) { toast('声调待确认，暂不生成推测拍调'); return; }
+    playSynthesizedPitch(st.pitchText, pat.morae, pat.levels, pat.particleLevel);
   });
-  el.pitchSearch.addEventListener('input', () => { st.pitchQuery = el.pitchSearch.value; renderPitchLexicon(); });
-
-  el.btnPitchPlaySynth.addEventListener('click', () => {
-    const pat = JP.computePitchPattern(JP.splitMorae(st.pitchKana), st.pitchAccent);
-    if (pat.morae.length > 0) playSynthesizedPitch(st.pitchLabel, pat.morae, pat.levels, pat.particleLevel);
-  });
-  el.btnPitchSpeak.addEventListener('click', () => { if (st.pitchKana) speakJp(st.pitchKana, 0.85); });
+  el.btnPitchSpeak.addEventListener('click', () => speakJp(st.pitchText, 0.9));
   el.btnPitchSendStage.addEventListener('click', () => {
-    const pat = JP.computePitchPattern(JP.splitMorae(st.pitchKana), st.pitchAccent);
-    if (pat.morae.length === 0) { toast('请先输入假名'); return; }
-    sendPitchToMainStage(`${st.pitchLabel}（${pat.typeName}）`, pat, st.pitchNote);
+    const pat = JP.computePitchPattern(JP.splitMorae(st.pitchText), st.pitchAccent);
+    if (pat.unknown || pat.morae.length === 0) { toast('请输入假名并先确认声调编号'); return; }
+    sendPitchToMainStage(`${st.pitchText}（${pat.typeName}）`, pat, `标准拍调 ${pat.levels.join('-')}`);
   });
 
-  el.verbInput.value = st.verbKana;
-  el.verbInput.addEventListener('input', () => {
-    st.verbKana = el.verbInput.value.trim();
-    st.verbGroup = 'auto';
-    el.verbGroupSelect.value = 'auto';
-    st.verbKanji = st.verbKana;
-    st.verbTip = '';
-    renderVerbSection();
-  });
+  el.verbInput.addEventListener('input', () => { st.verbText = el.verbInput.value.trim(); renderVerbSection(); });
   el.verbGroupSelect.addEventListener('change', () => { st.verbGroup = el.verbGroupSelect.value; renderVerbSection(); });
-  el.btnVerbQuizToggle.addEventListener('click', () => {
-    st.verbQuizOpen = !st.verbQuizOpen;
-    if (st.verbQuizOpen) st.verbQuizQ = null;
+  el.btnVerbQuiz.addEventListener('click', () => {
+    st.verbQuizMode = !st.verbQuizMode;
+    st.verbQuizScore = 0; st.verbQuizTotal = 0; st.verbQuizQ = null;
     renderVerbSection();
   });
 
   el.sceneSearch.addEventListener('input', () => { st.sceneQuery = el.sceneSearch.value; renderScenesSection(); });
   el.btnExportJpCsv.addEventListener('click', () => {
-    const all = getAllScenes();
-    const list = st.sceneCat === '全部' ? all : all.filter((s) => s.category === st.sceneCat);
-    const csv = JP.exportJpCardsCsv(list);
+    const csv = JP.exportJpCardsCsv(getAllScenes());
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `日语实用场景句卡_${st.sceneCat}.csv`;
+    a.download = '日语场景句卡_Anki导出.csv';
     a.click();
     URL.revokeObjectURL(url);
-    toast(`已导出 ${list.length} 张日语场景 Anki 卡片`);
+    toast(`已导出 ${getAllScenes().length} 条场景句卡 CSV`);
   });
 
-  // 扩充库事件
   el.btnDictLookup.addEventListener('click', lookupOnlineDict);
   el.dictQuery.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lookupOnlineDict(); } });
 
-  el.addKindSeg.querySelectorAll('[data-add-kind]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const k = b.getAttribute('data-add-kind');
-      el.addKindSeg.querySelectorAll('[data-add-kind]').forEach((x) => x.classList.toggle('is-active', x === b));
-      el.formAddScene.hidden = k !== 'scene';
-      el.formAddPitch.hidden = k !== 'pitch';
-      el.formAddVerb.hidden = k !== 'verb';
-    });
-  });
-
-  el.formAddScene.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const res = mergePackPayload({
-      name: '手录句卡',
-      scenes: [{
-        category: el.addScCat.value.trim() || '我的收藏',
-        jp: el.addScJp.value.trim(),
-        kana: el.addScKana.value.trim() || el.addScJp.value.trim(),
-        zh: el.addScZh.value.trim(),
-        tip: el.addScTip.value.trim() || '自定义收藏例句',
-      }],
-    });
-    if (res.ok) { el.addScJp.value = ''; el.addScKana.value = ''; el.addScZh.value = ''; el.addScTip.value = ''; }
-  });
-
-  el.formAddPitch.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const res = mergePackPayload({
-      name: '手录声调词',
-      pitch: [{
-        kanji: el.addPaKanji.value.trim(),
-        kana: el.addPaKana.value.trim(),
-        accent: parseInt(el.addPaAccent.value, 10) || 0,
-        meaning: el.addPaMeaning.value.trim(),
-        group: '我的收藏',
-      }],
-    });
-    if (res.ok) { el.addPaKanji.value = ''; el.addPaKana.value = ''; el.addPaMeaning.value = ''; }
-  });
-
-  el.formAddVerb.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const grp = el.addVbGroup.value === 'auto' ? undefined : el.addVbGroup.value;
-    const res = mergePackPayload({
-      name: '手录动词',
-      verbs: [{
-        kanji: el.addVbKanji.value.trim(),
-        kana: el.addVbKana.value.trim(),
-        group: grp,
-        meaning: el.addVbMeaning.value.trim(),
-        tip: '自定义收藏动词',
-      }],
-    });
-    if (res.ok) { el.addVbKanji.value = ''; el.addVbKana.value = ''; el.addVbMeaning.value = ''; }
-  });
-
-  el.btnCopyAiPrompt.addEventListener('click', () => copyText(JP.AI_PACK_PROMPT, '已复制 AI 造包提示词，直接发给 AI 即可生成无限新词包'));
-  el.btnImportPackFile.addEventListener('click', () => el.fileImportPack.click());
-  el.fileImportPack.addEventListener('change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (f) importPackFile(f);
-    el.fileImportPack.value = '';
-  });
-
-  if (el.fileSceneAudio) {
-    el.fileSceneAudio.addEventListener('change', async (e) => {
-      const f = e.target.files && e.target.files[0];
-      const key = st.pendingClipKey;
-      el.fileSceneAudio.value = '';
-      if (!f || !key || !AudioStore) return;
-      try {
-        const dur = await measureAudioDuration(f);
-        const meta = await AudioStore.saveClip(key, f, {
-          fileName: f.name,
-          durationSec: dur,
-          mimeType: f.type || 'audio/mpeg',
-        });
-        st.clipMetaMap.set(key, meta);
-        renderScenesSection();
-        renderPackStats();
-        toast(`已挂载真人音频「${f.name}」（可慢播或送入舞台跟读）`);
-      } catch (_) {
-        toast('挂载音频失败，请换用常见 MP3 / WAV / M4A 文件');
-      }
-    });
-  }
-
+  el.btnCopyAiPrompt.addEventListener('click', () => copyText(JP.AI_PACK_PROMPT, '已复制内容包模板提示词'));
   el.btnMergePackText.addEventListener('click', () => {
     const raw = el.packJsonInput.value.trim();
-    if (!raw) { toast('请先粘贴 JSON 内容包'); return; }
-    // 自动剥离 AI 常带的 ```json ... ``` 代码块围栏
-    const stripped = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-    const res = mergePackPayload(stripped);
-    if (res.ok) el.packJsonInput.value = '';
+    if (!raw) { toast('请先粘贴内容包 JSON'); return; }
+    if (mergePackPayload(raw).ok) el.packJsonInput.value = '';
   });
-
+  el.btnImportPackFile.addEventListener('click', () => el.fileImportPack.click());
+  el.fileImportPack.addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) {
+      try { mergePackPayload(await f.text()); } catch (_) { toast('读取内容包失败'); }
+    }
+    el.fileImportPack.value = '';
+  });
   el.btnExportCustomPack.addEventListener('click', () => {
-    const payload = {
-      name: `我的日语扩展包_${new Date().toISOString().slice(0, 10)}`,
-      pitch: st.customPack.pitch,
-      verbs: st.customPack.verbs,
-      scenes: st.customPack.scenes,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${payload.name}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast('已导出个人扩展包 JSON，可发给 iPhone 同步导入');
+    const total = st.customPack.pitch.length + st.customPack.verbs.length + st.customPack.scenes.length;
+    if (total === 0) { toast('当前没有自定义内容包条目'); return; }
+    downloadJson(Object.assign({ name: '我的日语内容包' }, st.customPack), '我的日语内容包.json');
+    toast(`已导出 ${total} 条内容包（不含个人复习进度，进度请用「备份我的学习数据」）`);
   });
-
   el.btnClearCustomPack.addEventListener('click', () => {
-    if (!window.confirm('清空所有自定义扩展词条？（内置基础词库不受影响）')) return;
+    if (!window.confirm('确定清空已导入的内容包吗？你的个人复习卡片与进度不会受影响。')) return;
     st.customPack = { pitch: [], verbs: [], scenes: [] };
     saveCustomPack();
-    refreshAllContentViews();
-    toast('已清空自定义扩展词条');
+    refreshLibraryViews();
+    toast('已清空已导入内容包');
   });
 
-  el.remoteUrlInput.value = localStorage.getItem(REMOTE_URL_KEY) || '';
-  el.btnFetchRemotePack.addEventListener('click', () => fetchAndSubscribe(el.remoteUrlInput.value, false));
-  if (el.btnSyncAllSubs) el.btnSyncAllSubs.addEventListener('click', () => syncAllSubscriptions(false));
-  if (el.btnToggleAutoSync) {
-    el.btnToggleAutoSync.addEventListener('click', () => {
-      st.autoSync = !st.autoSync;
-      saveAutoSyncPref();
-      renderSubscriptions();
-      toast(st.autoSync ? '已开启启动时自动联网同步订阅源' : '已关闭启动自动同步');
+  el.btnFetchRemote.addEventListener('click', () => fetchAndSubscribe(el.remoteUrlInput.value, false));
+  el.btnSyncAllSubs.addEventListener('click', () => syncAllSubscriptions(false));
+  el.btnToggleAutoSync.addEventListener('click', () => {
+    st.autoSync = !st.autoSync;
+    saveAutoSyncPref();
+    renderPackStats();
+  });
+
+  // 音频重绑处理器（支持句卡与缺音频复习卡重新关联）
+  el.fileSceneAudio.addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    const target = st.pendingBindTarget;
+    st.pendingBindTarget = null;
+    el.fileSceneAudio.value = '';
+    if (!f || !target) return;
+
+    const clipKey = target.clipId || target.key;
+    const saveRes = await AudioStore.saveClip(clipKey, f, {
+      fileName: f.name,
+      mimeType: f.type || 'audio/mpeg',
+      audioType: 'user_import',
     });
-  }
+    if (saveRes.meta) st.clipMetaMap.set(clipKey, saveRes.meta);
 
-  window.ShadowJpBridge = { importPackFile, saveStageClipAsScene };
-
-  // 初始渲染与异步加载 IndexedDB 真人音频清单、内置专题包目录及自动同步
-  renderKanaSection();
-  renderPitchSection();
-  renderVerbSection();
-  renderSubscriptions();
-  refreshAllContentViews();
-  loadBuiltinPacksCatalog();
-
-  if (AudioStore && AudioStore.listAllMeta) {
-    AudioStore.listAllMeta().then((map) => {
-      st.clipMetaMap = map;
+    if (target.type === 'review_card') {
+      const next = JSON.parse(JSON.stringify(st.studyState));
+      const card = (next.cards || []).find((c) => c.cardId === target.cardId);
+      if (card) {
+        card.clipId = clipKey;
+        card.audioType = 'user_import';
+      }
+      const cr = await StudyStore.commitState(next);
+      if (cr.ok) st.studyState = next;
+      renderReview();
+    } else {
       renderScenesSection();
-      renderPackStats();
-    }).catch(() => {});
-  }
-
-  // 支持通过分享网址参数 ?sub=<https-json-url> 一键跨端订阅
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const subUrl = params.get('sub');
-    if (subUrl && /^https?:\/\//i.test(subUrl)) {
-      fetchAndSubscribe(subUrl, false);
-    } else if (st.autoSync && navigator.onLine && st.subscriptions.length > 0) {
-      setTimeout(() => syncAllSubscriptions(true), 1200);
     }
-  } catch (_) {}
+
+    toast(saveRes.status === 'persisted'
+      ? `已将「${f.name}」保存到本机并完成关联`
+      : `音频仅本次可用（${saveRes.reason}），请重试或检查存储空间`);
+  });
+
+  // ==================== 暴露给精听舞台的桥接接口 ====================
+  window.ShadowJpBridge = {
+    openView: setMainView,
+    bookmarkStageClip,
+    openCreateCardFromStage,
+    onStageSessionUpdated: (info) => {
+      st.v02Prefs.lastSession = info;
+      saveV02Prefs();
+      if (st.mainView === 'home') renderHome();
+    },
+    onMicPermissionChange: (perm) => {
+      st.env.micPermission = perm;
+      if (st.mainView === 'home') renderHome();
+    },
+    recordShadowPractice: async (rec) => {
+      // 跟读记录与 FSRS 复习评分严格分离
+      const res = StudyCore.appendShadowRecord(st.studyState, rec);
+      const cr = await StudyStore.commitState(res.state);
+      if (cr.ok) st.studyState = res.state;
+    },
+    importPackFile: async (f) => {
+      try {
+        const res = mergePackPayload(await f.text());
+        if (res.ok) {
+          setMainView('library');
+          setLibSubTab('explore');
+        }
+      } catch (_) {
+        toast('读取 JSON 文件失败');
+      }
+    },
+  };
+
+  initApp();
 })();

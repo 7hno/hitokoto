@@ -1,4 +1,4 @@
-"""语调叠影精听复读工坊：独立桌面窗口 App 启动器与局域网 iPhone 直连服务"""
+"""ひとこと Hitokoto：独立桌面窗口 App 启动器与局域网 iPhone 直连服务"""
 import http.server
 import ipaddress
 import json
@@ -223,7 +223,7 @@ def main():
     lan_url = f'http://{lan_ip}:{port}/index.html'
 
     print('=' * 58)
-    print('  语调叠影精听复读工坊：桌面 App 与手机直连服务已启动')
+    print('  ひとこと Hitokoto：桌面 App 与手机直连服务已启动')
     print(f'  电脑桌面地址（支持麦克风跟读）：{local_url}')
     if lan_ip != '127.0.0.1':
         print(f'  iPhone 同 Wi-Fi 直连地址：{lan_url}')

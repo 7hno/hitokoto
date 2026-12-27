@@ -1,7 +1,7 @@
 {
-  "name": "语调叠影精听复读工坊",
-  "short_name": "语调工坊",
-  "description": "自动停顿切句、变速不变调复读、原声语调曲线与跟读叠影实时打分的外语精听与跟读工坊。",
+  "name": "ひとこと Hitokoto",
+  "short_name": "ひとこと",
+  "description": "一句一句，学会日语。从喜欢的声音开始，到说出自己的话。",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

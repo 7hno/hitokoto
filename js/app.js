@@ -1,5 +1,8 @@
 /**
- * 语调叠影精听复读工坊：声学剧场主控（桌面独立 App + iPhone 暖光液态玻璃 PWA）
+ * 语调叠影精听复读工坊：声学精听剧场主控（v0.2）
+ * - 接入 ShadowAudioSession（P0-1 全路径录音释放与独立 AudioContext close）
+ * - 主界面移除醒目百分制总分，仅以克制文字显示语调轮廓相似度或建议回听
+ * - 支持双起点预设（初学者词块与核对假名 / 听觉经验默认盲听）、精选示例与收藏/建卡分流
  */
 (function () {
   'use strict';
@@ -8,10 +11,11 @@
   const Demo = window.ShadowDemoSynth;
   const View = window.ShadowCanvasView;
   const QR = window.LivingPadQR;
+  const JP = window.ShadowJpCore;
+  const AudioSessionMod = window.ShadowAudioSession;
 
   const PREF_KEY = 'shadow_pitch_lab_prefs_v1';
   const NOTES_KEY = 'shadow_pitch_lab_notes_v1';
-  const RING_CIRCUM = 2 * Math.PI * 18; // 113.097
 
   const prefs = loadPrefs();
   const savedNotes = loadNotes();
@@ -19,6 +23,17 @@
   const state = {
     sourceId: 'jp-pitch',
     sourceTitle: '',
+    audioType: 'synthetic_temp', // 'real_human' | 'user_import' | 'synthetic_temp'
+    sourceCredit: '',
+    license: '',
+    currentExample: null,
+    selectedChunkId: '',
+    showExampleKana: false,
+    showExampleZh: false,
+    currentSceneId: '',
+    currentClipId: '',
+    currentMaterialId: '',
+    preset: 'beginner',
     isVideo: false,
     samples: null,
     sampleRate: 24000,
@@ -43,19 +58,14 @@
     userSampleRate: 24000,
     userAudioUrl: null,
     compareAltActive: false,
+    altCompareTimer: null,
+    micPermission: 'unknown', // 'unknown' | 'granted' | 'denied'
   };
 
   let mediaEl = null;
   let mediaObjectUrl = null;
   let userAudioEl = new Audio();
-  let audioCtx = null;
-  let recStream = null;
-  let recNode = null;
-  let recSource = null;
-  let recChunks = [];
-  let recStartPerf = 0;
-  let recLiveTimer = null;
-  let recAutoStopTimer = null;
+  let decodeAudioCtx = null;
   let playRaf = 0;
   let pitchMetrics = null;
   let waveMetrics = null;
@@ -85,7 +95,6 @@
     savedNotes[state.sourceId][state.activeIndex] = {
       note: seg.note || '',
       starred: !!seg.starred,
-      bestScore: seg.bestScore != null ? seg.bestScore : null,
       lastDiagnosis: seg.lastDiagnosis || '',
     };
     try { localStorage.setItem(NOTES_KEY, JSON.stringify(savedNotes)); } catch (_) {}
@@ -112,23 +121,34 @@
     sheetBackdrop: document.getElementById('sheet-backdrop'),
     btnTheme: document.getElementById('btn-theme'),
 
-    // 字幕与得分仪
+    // 字幕、来源与词块区
     sourceTitleDisplay: document.getElementById('source-title-display'),
+    audioOriginBadge: document.getElementById('audio-origin-badge'),
     segProgressTag: document.getElementById('seg-progress-tag'),
     noteInput: document.getElementById('note-input'),
     btnBlindMask: document.getElementById('btn-blind-mask'),
+    blindMaskLabel: document.getElementById('blind-mask-label'),
     btnStarCurrent: document.getElementById('btn-star-current'),
     btnSaveSceneCard: document.getElementById('btn-save-scene-card'),
+    btnEnrollReview: document.getElementById('btn-enroll-review'),
     btnExportWav: document.getElementById('btn-export-wav'),
     refMetaLabel: document.getElementById('ref-meta-label'),
+
+    stageExampleBox: document.getElementById('stage-example-box'),
+    stageExampleLicense: document.getElementById('stage-example-license'),
+    stageChunkBar: document.getElementById('stage-chunk-bar'),
+    stageChunkDetail: document.getElementById('stage-chunk-detail'),
+    btnStageToggleKana: document.getElementById('btn-stage-toggle-kana'),
+    btnStageToggleZh: document.getElementById('btn-stage-toggle-zh'),
+    stageKanaLine: document.getElementById('stage-kana-line'),
+    stageZhLine: document.getElementById('stage-zh-line'),
+
     modeRelativeBtn: document.getElementById('mode-relative'),
     modeAbsoluteBtn: document.getElementById('mode-absolute'),
     modeRelativeM: document.getElementById('mode-relative-m'),
     modeAbsoluteM: document.getElementById('mode-absolute-m'),
     pitchCanvas: document.getElementById('pitch-canvas'),
     waveCanvas: document.getElementById('wave-canvas'),
-    scoreRingArc: document.getElementById('score-ring-arc'),
-    scoreNumber: document.getElementById('score-number'),
     scoreMetrics: document.getElementById('score-metrics'),
     scoreDiagnosis: document.getElementById('score-diagnosis'),
     micWarning: document.getElementById('mic-warning'),
@@ -163,6 +183,7 @@
     btnSImportRec: document.getElementById('btn-s-import-rec'),
     btnSExportWav: document.getElementById('btn-s-export-wav'),
     btnSSaveScene: document.getElementById('btn-s-save-scene'),
+    btnSEnrollReview: document.getElementById('btn-s-enroll-review'),
     btnSExportCsv: document.getElementById('btn-s-export-csv'),
     btnSSplit: document.getElementById('btn-s-split'),
     btnSMerge: document.getElementById('btn-s-merge'),
@@ -178,25 +199,48 @@
     toast: document.getElementById('toast'),
   };
 
-  // ==================== 通用辅助 ====================
-  function showToast(msg) {
-    el.toast.textContent = msg;
+  // ==================== 通用辅助与 Toast（支持单次撤销动作） ====================
+  function showToast(msg, action) {
+    if (!el.toast) return;
+    el.toast.textContent = '';
+    const span = document.createElement('span');
+    span.textContent = String(msg || '');
+    el.toast.appendChild(span);
+    if (action && action.label && typeof action.onClick === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-undo-btn';
+      btn.textContent = action.label;
+      btn.addEventListener('click', () => {
+        el.toast.classList.remove('is-visible');
+        action.onClick();
+      });
+      el.toast.appendChild(btn);
+    }
     el.toast.classList.add('is-visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), 1800);
+    toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), action ? 4800 : 2200);
   }
 
   function getActiveSegment() {
     return state.segments[state.activeIndex] || null;
   }
 
-  function getAudioContext() {
-    if (!audioCtx) {
+  function getDecodeAudioContext() {
+    if (!decodeAudioCtx || decodeAudioCtx.state === 'closed') {
       const AC = window.AudioContext || window.webkitAudioContext;
-      audioCtx = new AC();
+      decodeAudioCtx = new AC();
     }
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-    return audioCtx;
+    if (decodeAudioCtx.state === 'suspended') {
+      decodeAudioCtx.resume().catch(() => {});
+    }
+    return decodeAudioCtx;
+  }
+
+  function suspendDecodeContext() {
+    if (decodeAudioCtx && decodeAudioCtx.state === 'running') {
+      decodeAudioCtx.suspend().catch(() => {});
+    }
   }
 
   function syncRangePct(input) {
@@ -223,12 +267,313 @@
   function openSheet() { el.sheetBackdrop.hidden = false; }
   function closeSheet() { el.sheetBackdrop.hidden = true; }
 
+  function updateOriginBadgeUI() {
+    if (!el.audioOriginBadge) return;
+    el.audioOriginBadge.classList.remove('is-human', 'is-synth');
+    if (state.audioType === 'real_human') {
+      el.audioOriginBadge.textContent = '真人示例';
+      el.audioOriginBadge.classList.add('is-human');
+    } else if (state.audioType === 'user_import') {
+      el.audioOriginBadge.textContent = '本地导入原声';
+      el.audioOriginBadge.classList.add('is-human');
+    } else {
+      el.audioOriginBadge.textContent = '临时合成示范';
+      el.audioOriginBadge.classList.add('is-synth');
+    }
+  }
+
+  function notifyLastSession() {
+    if (!window.ShadowJpBridge || typeof window.ShadowJpBridge.onStageSessionUpdated !== 'function') return;
+    const seg = getActiveSegment();
+    window.ShadowJpBridge.onStageSessionUpdated({
+      sourceId: state.sourceId,
+      title: state.sourceTitle,
+      audioType: state.audioType,
+      exampleId: state.currentExample ? state.currentExample.materialId : '',
+      sceneId: state.currentSceneId || '',
+      clipId: state.currentClipId || '',
+      segIndex: state.activeIndex,
+      previewText: seg ? (seg.note || '').split(/\r?\n/)[0] : '',
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  // ==================== P0-1 录音会话与全路径音频释放控制器 ====================
+  let liveMidis = [];
+  const audioSession = AudioSessionMod
+    ? AudioSessionMod.createAudioSessionController({
+      onBeforeStart: () => {
+        pausePlayback();
+        stopUserPlayback();
+        suspendDecodeContext();
+      },
+      onRelease: () => {
+        state.isRecording = false;
+        el.btnRecord.classList.remove('is-recording');
+        el.recordLabel.textContent = '跟读';
+        el.micMeterBar.style.width = '0%';
+        redrawAllCanvases();
+      },
+      onPageLeave: (reason, hadRec) => {
+        pausePlayback();
+        stopUserPlayback();
+        suspendDecodeContext();
+        if (window.speechSynthesis) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
+        if (hadRec) {
+          showToast('页面切至后台，已自动停止录音并释放麦克风');
+        }
+      },
+    })
+    : null;
+
+  if (audioSession) {
+    audioSession.attachWindowLifecycle(window, document);
+  }
+
+  async function startRecording() {
+    if (!audioSession) return;
+    el.micWarning.hidden = true;
+    liveMidis = [];
+    state.livePitchPoints = [];
+
+    const seg = getActiveSegment();
+    const maxRecMs = Math.min(16000, Math.max(4500, ((seg ? (seg.end - seg.start) : 3) + 3.5) * 1000));
+
+    el.recordLabel.textContent = '准备中';
+    const res = await audioSession.start({
+      maxDurationMs: maxRecMs,
+      liveTickMs: 60,
+      onStarted: () => {
+        state.isRecording = true;
+        state.micPermission = 'granted';
+        el.btnRecord.classList.add('is-recording');
+        el.recordLabel.textContent = '停止';
+        if (window.ShadowJpBridge && window.ShadowJpBridge.onMicPermissionChange) {
+          window.ShadowJpBridge.onMicPermissionChange('granted');
+        }
+      },
+      onFrame: (copy, sr, elapsedSec) => {
+        let sum = 0;
+        for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
+        const rms = Math.sqrt(sum / copy.length);
+        el.micMeterBar.style.width = `${Math.min(100, Math.round(rms * 380))}%`;
+
+        const det = Core.yinDetectFrame(copy, sr, 75, 580, 0.18);
+        if (det.hz > 0) {
+          const midi = Core.hzToMidi(det.hz);
+          liveMidis.push(midi);
+          const sorted = liveMidis.slice().sort((a, b) => a - b);
+          state.liveMedianMidi = sorted[Math.floor(sorted.length / 2)];
+          state.livePitchPoints.push({ elapsed: elapsedSec, midi });
+        }
+      },
+      onLiveTick: () => redrawAllCanvases(),
+      onStopped: (result) => {
+        if (!result || !result.pcm || result.totalSamples < 1024) {
+          showToast('录音时间太短，请重新跟读');
+          redrawAllCanvases();
+          return;
+        }
+        evaluateUserShadowing(result.pcm, result.sampleRate);
+      },
+      onCancelled: (info) => {
+        if (info && info.reason === 'track_ended') {
+          showToast('系统中断了麦克风采集，已安全释放音频资源');
+        }
+      },
+    });
+
+    if (!res.ok) {
+      el.recordLabel.textContent = '跟读';
+      if (res.reason === 'unsupported') {
+        el.micWarning.hidden = false;
+        el.micWarning.textContent = '当前环境不支持麦克风采集（需 HTTPS），不影响听原声、查看拆解与盲听自评。';
+      } else if (res.reason === 'permission_denied') {
+        state.micPermission = 'denied';
+        el.micWarning.hidden = false;
+        el.micWarning.textContent = '未获得麦克风权限：仍可正常听原声、跟口练习与盲听自评，需要录音时可在系统设置开启。';
+        if (window.ShadowJpBridge && window.ShadowJpBridge.onMicPermissionChange) {
+          window.ShadowJpBridge.onMicPermissionChange('denied');
+        }
+      } else if (res.reason === 'init_error') {
+        el.micWarning.hidden = false;
+        el.micWarning.textContent = '录音设备初始化失败，已自动释放音频通道，请重试。';
+      }
+    }
+  }
+
+  function stopRecording() {
+    if (!audioSession) return;
+    audioSession.stop('manual_stop');
+  }
+
+  function cancelRecording(reason) {
+    if (!audioSession) return;
+    audioSession.cancel(reason || 'cancelled');
+  }
+
+  // ==================== 示例词块互动区（双起点预设共用同一条内容） ====================
+  function renderStageExampleUI() {
+    const ex = state.currentExample;
+    if (!ex || !el.stageExampleBox) {
+      if (el.stageExampleBox) el.stageExampleBox.hidden = true;
+      return;
+    }
+    el.stageExampleBox.hidden = false;
+    el.stageExampleLicense.textContent = `来源：${ex.sourceCredit} / 许可：${ex.license}`;
+
+    el.stageChunkBar.textContent = '';
+    const chunks = Array.isArray(ex.chunks) ? ex.chunks : [];
+    chunks.forEach((ck) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chunk-chip' + (state.selectedChunkId === ck.id ? ' is-active' : '');
+      const wordSpan = document.createElement('span');
+      wordSpan.textContent = ck.text;
+      const roleSpan = document.createElement('span');
+      roleSpan.className = 'chunk-role';
+      roleSpan.textContent = ck.role || '';
+      btn.append(wordSpan, roleSpan);
+      btn.addEventListener('click', () => {
+        state.selectedChunkId = state.selectedChunkId === ck.id ? '' : ck.id;
+        renderStageExampleUI();
+        if (state.selectedChunkId === ck.id) {
+          playIsolatedChunkAudio(ck);
+        }
+      });
+      el.stageChunkBar.appendChild(btn);
+    });
+
+    const activeCk = chunks.find((c) => c.id === state.selectedChunkId);
+    if (activeCk) {
+      el.stageChunkDetail.hidden = false;
+      el.stageChunkDetail.textContent = '';
+
+      const line1 = document.createElement('div');
+      const strong = document.createElement('strong');
+      strong.textContent = `${activeCk.text}（${activeCk.reading}）`;
+      const mean = document.createElement('span');
+      const accTxt = activeCk.accent != null ? ` / ${activeCk.accent}型` : ' / 声调待确认';
+      mean.textContent = `：${activeCk.meaning}${accTxt}`;
+      line1.append(strong, mean);
+
+      const line2 = document.createElement('div');
+      line2.textContent = activeCk.contrast || activeCk.answer || '';
+
+      const actRow = document.createElement('div');
+      actRow.className = 'sub-group';
+
+      const playWordBtn = document.createElement('button');
+      playWordBtn.type = 'button';
+      playWordBtn.className = 'mini-pill';
+      playWordBtn.textContent = `单听「${activeCk.text}」`;
+      playWordBtn.addEventListener('click', () => playIsolatedChunkAudio(activeCk));
+
+      const playFullBtn = document.createElement('button');
+      playFullBtn.type = 'button';
+      playFullBtn.className = 'mini-pill';
+      playFullBtn.textContent = '再听整句';
+      playFullBtn.addEventListener('click', () => startPlayback(true));
+
+      const enrollBtn = document.createElement('button');
+      enrollBtn.type = 'button';
+      enrollBtn.className = 'mini-pill is-active-toggle';
+      enrollBtn.textContent = '用此词块建盲听卡';
+      enrollBtn.addEventListener('click', () => openEnrollModalFromStage(activeCk));
+
+      actRow.append(playWordBtn, playFullBtn, enrollBtn);
+      el.stageChunkDetail.append(line1, line2, actRow);
+    } else {
+      el.stageChunkDetail.hidden = true;
+    }
+
+    el.btnStageToggleKana.textContent = state.showExampleKana ? '收起核对假名' : '显示核对假名';
+    el.stageKanaLine.hidden = !state.showExampleKana;
+    el.stageKanaLine.textContent = state.showExampleKana ? `核对读音：${ex.kana}` : '';
+
+    el.btnStageToggleZh.textContent = state.showExampleZh ? '收起中文与罗马音' : '展开中文与罗马音';
+    el.stageZhLine.hidden = !state.showExampleZh;
+    el.stageZhLine.textContent = state.showExampleZh
+      ? `中文：${ex.zh}${ex.romaji ? ` / ${ex.romaji}` : ''}`
+      : '';
+  }
+
+  function playIsolatedChunkAudio(chunk) {
+    if (!chunk) return;
+    pausePlayback();
+    stopUserPlayback();
+    // 优先尝试浏览器原生日语朗读播放单词；无原生声音时用拍调合成（仅当声调已知或用中性平缓音节）
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && chunk.reading) {
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new SpeechSynthesisUtterance(chunk.text || chunk.reading);
+        utt.lang = 'ja-JP';
+        utt.rate = 0.88;
+        const voices = window.speechSynthesis.getVoices() || [];
+        const jaVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('ja'));
+        if (jaVoice) {
+          utt.voice = jaVoice;
+          window.speechSynthesis.speak(utt);
+          return;
+        }
+      } catch (_) {}
+    }
+    if (JP && Demo && chunk.reading) {
+      const morae = JP.splitMorae(chunk.reading.split('/')[0]);
+      if (morae.length > 0) {
+        const levels = chunk.accent != null
+          ? JP.computePitchPattern(morae, chunk.accent).levels
+          : morae.map((_, i) => (i === 0 ? 'L' : 'H'));
+        const pack = Demo.buildCustomPitchPractice(chunk.text, morae, levels, null, '');
+        const wav = Core.encodeWav16(pack.samples, pack.sampleRate);
+        const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+        const a = new Audio(url);
+        a.onended = () => URL.revokeObjectURL(url);
+        a.play().catch(() => URL.revokeObjectURL(url));
+      }
+    }
+  }
+
+  function applyPresetToStage(preset) {
+    state.preset = preset === 'experienced' ? 'experienced' : 'beginner';
+    if (state.currentExample) {
+      const ex = state.currentExample;
+      if (state.preset === 'beginner') {
+        state.blindMask = false;
+        state.showExampleKana = true;
+        state.showExampleZh = false;
+        const pick = (ex.chunks || []).find((c) => c.beginnerPick) || (ex.chunks || [])[0];
+        state.selectedChunkId = pick ? pick.id : '';
+      } else {
+        state.blindMask = true;
+        state.showExampleKana = false;
+        state.showExampleZh = false;
+        state.selectedChunkId = '';
+      }
+      renderStageExampleUI();
+    } else {
+      state.blindMask = state.preset === 'experienced';
+    }
+    updateSentencePanelUI();
+    renderFilmstrip();
+  }
+
   // ==================== 素材加载 ====================
-  function loadDemoPack(packId) {
+  function loadDemoPack(packId, silentSession) {
     stopAllPlayback();
+    cancelRecording('load_demo');
     const pack = Demo.buildDemoPack(packId);
     state.sourceId = pack.id;
     state.sourceTitle = pack.title;
+    state.audioType = 'synthetic_temp';
+    state.sourceCredit = '内置共振峰合成示范';
+    state.license = '项目内置合成';
+    state.currentExample = null;
+    state.currentSceneId = '';
+    state.currentClipId = '';
+    state.currentMaterialId = '';
     state.isVideo = false;
     state.samples = pack.samples;
     state.sampleRate = pack.sampleRate;
@@ -236,6 +581,7 @@
     state.wavePeaks = Core.buildWaveformPeaks(pack.samples, 480);
     state.compareMode = pack.mode || 'relative';
     updateCompareModeUI();
+    updateOriginBadgeUI();
 
     const wavBytes = Core.encodeWav16(pack.samples, pack.sampleRate);
     attachMediaSource(new Blob([wavBytes], { type: 'audio/wav' }), false);
@@ -247,7 +593,6 @@
       note: (stored[idx] && stored[idx].note) || s.note || '',
       hint: s.hint || '',
       starred: !!(stored[idx] && stored[idx].starred),
-      bestScore: stored[idx] ? stored[idx].bestScore : null,
       lastDiagnosis: (stored[idx] && stored[idx].lastDiagnosis) || '',
     }));
 
@@ -257,20 +602,142 @@
     el.videoWrap.hidden = true;
     el.btnToggleVideo.hidden = true;
 
-    selectSegment(0, false);
+    renderStageExampleUI();
+    selectSegment(0, false, silentSession);
     renderFilmstrip();
+  }
+
+  async function loadCuratedExample(exampleObj, opts) {
+    if (!exampleObj) return false;
+    stopAllPlayback();
+    cancelRecording('load_example');
+    const o = opts || {};
+
+    state.sourceId = exampleObj.materialId;
+    state.sourceTitle = exampleObj.title || '精选示例';
+    state.audioType = exampleObj.audioType || 'synthetic_temp';
+    state.sourceCredit = exampleObj.sourceCredit || '';
+    state.license = exampleObj.license || '';
+    state.currentExample = exampleObj;
+    state.currentMaterialId = exampleObj.materialId;
+    state.currentSceneId = exampleObj.sceneId;
+    state.currentClipId = exampleObj.clipId;
+    state.isVideo = false;
+
+    // 优先检查是否存在真人音频 URL 或本地绑定切片，否则生成临时合成音轨并诚实标注
+    let loadedBlob = null;
+    if (o.realBlob) {
+      loadedBlob = o.realBlob;
+      state.audioType = 'real_human';
+    } else if (exampleObj.audioUrl) {
+      try {
+        const res = await fetch(exampleObj.audioUrl);
+        if (res.ok) {
+          loadedBlob = await res.blob();
+          state.audioType = 'real_human';
+        }
+      } catch (_) {}
+    }
+
+    if (loadedBlob) {
+      const ok = await decodeAndMountBlob(loadedBlob, {
+        note: `${exampleObj.jp}\n${exampleObj.zh}`,
+        hint: exampleObj.tip || '',
+      });
+      if (!ok) loadedBlob = null;
+    }
+
+    if (!loadedBlob) {
+      const kanaForSynth = (exampleObj.pitchKana || exampleObj.kana || '').replace(/[、。！？!?\s]/g, '').slice(0, 14);
+      const morae = JP ? JP.splitMorae(kanaForSynth) : ['あ', 'い'];
+      const levels = morae.map((_, i) => (i === 0 ? 'L' : (i < Math.max(2, Math.floor(morae.length * 0.65)) ? 'H' : 'L')));
+      const synthPack = Demo.buildCustomPitchPractice(exampleObj.title, morae, levels, null, exampleObj.tip);
+      state.samples = synthPack.samples;
+      state.sampleRate = synthPack.sampleRate;
+      state.duration = synthPack.samples.length / synthPack.sampleRate;
+      state.wavePeaks = Core.buildWaveformPeaks(synthPack.samples, 480);
+      state.compareMode = 'relative';
+      updateCompareModeUI();
+      const wavBytes = Core.encodeWav16(synthPack.samples, synthPack.sampleRate);
+      attachMediaSource(new Blob([wavBytes], { type: 'audio/wav' }), false);
+      state.segments = [{
+        start: 0.08,
+        end: Number(Math.max(0.5, state.duration - 0.08).toFixed(3)),
+        note: `${exampleObj.jp}\n${exampleObj.zh}`,
+        hint: exampleObj.tip || '',
+        starred: false,
+        lastDiagnosis: '',
+      }];
+    }
+
+    updateOriginBadgeUI();
+    el.sourceTitleDisplay.textContent = state.sourceTitle;
+    el.videoWrap.hidden = true;
+    el.btnToggleVideo.hidden = true;
+
+    applyPresetToStage(state.preset);
+    selectSegment(0, !!o.autoPlay);
+    renderFilmstrip();
+    return true;
+  }
+
+  async function decodeAndMountBlob(blob, segMeta) {
+    try {
+      const arrayBuf = await blob.arrayBuffer();
+      let mono = null;
+      let sr = 24000;
+      let dur = 0;
+
+      const wavFast = Core.decodeWav16 ? Core.decodeWav16(arrayBuf) : null;
+      if (wavFast && wavFast.samples.length > 0) {
+        mono = wavFast.samples;
+        sr = wavFast.sampleRate;
+        dur = wavFast.duration;
+      } else {
+        const decoded = await decodeAudioWithTimeout(arrayBuf, 4500);
+        const ch0 = decoded.getChannelData(0);
+        mono = ch0;
+        if (decoded.numberOfChannels > 1) {
+          const ch1 = decoded.getChannelData(1);
+          mono = new Float32Array(ch0.length);
+          for (let i = 0; i < ch0.length; i++) mono[i] = 0.5 * (ch0[i] + ch1[i]);
+        }
+        sr = decoded.sampleRate;
+        dur = decoded.duration;
+      }
+
+      state.samples = mono;
+      state.sampleRate = sr;
+      state.duration = dur;
+      state.wavePeaks = Core.buildWaveformPeaks(mono, 480);
+      state.compareMode = 'relative';
+      updateCompareModeUI();
+      attachMediaSource(blob, false);
+      state.segments = [{
+        start: 0,
+        end: Number(Math.max(0.2, dur).toFixed(3)),
+        note: (segMeta && segMeta.note) || '',
+        hint: (segMeta && segMeta.hint) || '',
+        starred: false,
+        lastDiagnosis: '',
+      }];
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   async function loadLocalMediaFile(file) {
     if (!file) return;
     stopAllPlayback();
+    cancelRecording('load_local_media');
     closeSheet();
     showToast(`正在解码「${file.name}」并自动断句...`);
 
     const isVid = (file.type && file.type.startsWith('video/')) || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
     try {
       const arrayBuf = await file.arrayBuffer();
-      const ctx = getAudioContext();
+      const ctx = getDecodeAudioContext();
       const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
 
       const ch0 = decoded.getChannelData(0);
@@ -283,6 +750,13 @@
 
       state.sourceId = `file:${file.name}:${file.size}`;
       state.sourceTitle = file.name.replace(/\.[^.]+$/, '');
+      state.audioType = 'user_import';
+      state.sourceCredit = `本地导入：${file.name}`;
+      state.license = '个人本地素材';
+      state.currentExample = null;
+      state.currentSceneId = '';
+      state.currentClipId = '';
+      state.currentMaterialId = '';
       state.isVideo = isVid;
       state.samples = mono;
       state.sampleRate = decoded.sampleRate;
@@ -290,11 +764,16 @@
       state.wavePeaks = Core.buildWaveformPeaks(mono, 640);
 
       attachMediaSource(file, isVid);
+      updateOriginBadgeUI();
       el.sourceTitleDisplay.textContent = state.sourceTitle;
       el.btnToggleVideo.hidden = !isVid;
       el.videoWrap.hidden = !isVid;
 
+      renderStageExampleUI();
       resegmentAudio(true);
+      if (window.ShadowJpBridge && window.ShadowJpBridge.openView) {
+        window.ShadowJpBridge.openView('listen');
+      }
       showToast(`已自动切分出 ${state.segments.length} 个精听句子`);
     } catch (_) {
       showToast('解码失败：请换用常见 MP3 / WAV / M4A / MP4 文件');
@@ -329,17 +808,17 @@
       note: (stored[idx] && stored[idx].note) || '',
       hint: '',
       starred: !!(stored[idx] && stored[idx].starred),
-      bestScore: stored[idx] ? stored[idx].bestScore : null,
       lastDiagnosis: (stored[idx] && stored[idx].lastDiagnosis) || '',
     }));
     selectSegment(0, false);
     renderFilmstrip();
   }
 
-  // ==================== 切换句子与环形得分仪更新 ====================
-  function selectSegment(index, autoPlay) {
+  // ==================== 切换句子与诚实诊断条更新（无醒目百分制总分） ====================
+  function selectSegment(index, autoPlay, silentSession) {
     if (state.segments.length === 0) return;
     stopUserPlayback();
+    cancelRecording('switch_segment');
     state.activeIndex = Math.max(0, Math.min(state.segments.length - 1, index));
     const seg = getActiveSegment();
 
@@ -361,9 +840,10 @@
     if (mediaEl) mediaEl.currentTime = seg.start;
 
     updateSentencePanelUI();
-    updateScoreRingUI();
+    updateFeedbackStripUI();
     renderFilmstrip();
     redrawAllCanvases();
+    if (!silentSession) notifyLastSession();
 
     if (autoPlay) startPlayback(true);
   }
@@ -375,6 +855,9 @@
     el.noteInput.value = seg.note || '';
     el.noteInput.classList.toggle('is-masked', state.blindMask);
     el.btnBlindMask.classList.toggle('is-active-toggle', state.blindMask);
+    if (el.blindMaskLabel) {
+      el.blindMaskLabel.textContent = state.blindMask ? '显示原文' : '盲听遮罩';
+    }
     el.btnStarCurrent.classList.toggle('is-starred', !!seg.starred);
 
     if (state.refTrack && Number.isFinite(state.refTrack.medianMidi)) {
@@ -386,60 +869,37 @@
     }
   }
 
-  function updateRingArc(scoreOrNull) {
-    if (scoreOrNull == null || !Number.isFinite(scoreOrNull)) {
-      el.scoreRingArc.style.strokeDashoffset = String(RING_CIRCUM.toFixed(1));
-      el.scoreRingArc.setAttribute('class', 'ring-arc');
-      el.scoreNumber.textContent = '--';
-      return;
-    }
-    const clamped = Math.max(0, Math.min(100, scoreOrNull));
-    const offset = RING_CIRCUM * (1 - clamped / 100);
-    el.scoreRingArc.style.strokeDashoffset = String(offset.toFixed(1));
-    const cls = clamped >= 85 ? 'ring-arc' : (clamped >= 65 ? 'ring-arc is-mid' : 'ring-arc is-low');
-    el.scoreRingArc.setAttribute('class', cls);
-    el.scoreNumber.textContent = String(Math.round(clamped));
-  }
-
-  function updateScoreRingUI() {
-    const seg = getActiveSegment();
+  function updateFeedbackStripUI() {
     const cmp = state.compareResult;
-    if (cmp && cmp.ok) {
-      updateRingArc(cmp.score);
-      const spdText = cmp.speedRatio > 1.12 ? `偏快 ${Math.round((cmp.speedRatio - 1) * 100)}%`
-        : (cmp.speedRatio < 0.88 ? `偏慢 ${Math.round((1 - cmp.speedRatio) * 100)}%` : '语速刚好');
-      el.scoreMetrics.textContent = `均差 ${cmp.maeSemi} 半音，相关 ${Math.round(cmp.correlation * 100)}%，${spdText}`;
-      el.scoreDiagnosis.textContent = cmp.diagnosis;
-    } else if (cmp && !cmp.ok) {
-      updateRingArc(null);
-      el.scoreMetrics.textContent = '未生成有效对比';
-      el.scoreDiagnosis.textContent = cmp.diagnosis;
-    } else if (seg && seg.bestScore != null) {
-      updateRingArc(seg.bestScore);
-      el.scoreMetrics.textContent = '历史最高分，点「跟读」刷新叠影';
-      el.scoreDiagnosis.textContent = seg.lastDiagnosis || '已准备好对比本句原声语调轮廓';
+    if (cmp && cmp.ok && cmp.alignedPoints && cmp.alignedPoints.length >= 12) {
+      const spdText = cmp.speedRatio > 1.12 ? `语速偏快 ${Math.round((cmp.speedRatio - 1) * 100)}%`
+        : (cmp.speedRatio < 0.88 ? `语速偏慢 ${Math.round((1 - cmp.speedRatio) * 100)}%` : '时长接近原声');
+      el.scoreMetrics.textContent = `语调轮廓相似度 ${cmp.score}%（仅看走势，${spdText}）`;
+      el.scoreDiagnosis.textContent = `${cmp.diagnosis} 建议点击「交替连播」用耳朵核对差异，此记录不计入复习评分。`;
+    } else if (cmp) {
+      el.scoreMetrics.textContent = '有效音高不足，暂不参考轮廓数值';
+      el.scoreDiagnosis.textContent = '本段建议直接点「听自己」或「交替连播」靠听觉对比（背景干扰或发声偏短时曲线不可靠）。';
     } else {
-      updateRingArc(null);
-      el.scoreMetrics.textContent = '原声语调线已就绪';
-      el.scoreDiagnosis.textContent = '点击绿色圆钮开口跟读，或点「示范试测」立即预览跨男女声叠影。';
+      el.scoreMetrics.textContent = '原声轮廓已就绪';
+      el.scoreDiagnosis.textContent = '点击跟读录音，录完可用「听自己」或「交替连播」对比；跟读记录不自动改变复习调度。';
     }
   }
 
   function updateCompareModeUI() {
     const isRel = state.compareMode === 'relative';
-    el.modeRelativeBtn.classList.toggle('is-active', isRel);
-    el.modeAbsoluteBtn.classList.toggle('is-active', !isRel);
-    el.modeRelativeM.classList.toggle('is-active', isRel);
-    el.modeAbsoluteM.classList.toggle('is-active', !isRel);
+    if (el.modeRelativeBtn) el.modeRelativeBtn.classList.toggle('is-active', isRel);
+    if (el.modeAbsoluteBtn) el.modeAbsoluteBtn.classList.toggle('is-active', !isRel);
+    if (el.modeRelativeM) el.modeRelativeM.classList.toggle('is-active', isRel);
+    if (el.modeAbsoluteM) el.modeAbsoluteM.classList.toggle('is-active', !isRel);
   }
 
-  // ==================== 底部横向句子胶片轨渲染 ====================
+  // ==================== 横向句子胶片轨 ====================
   function renderFilmstrip() {
-    el.segList.innerHTML = '';
+    el.segList.textContent = '';
     const total = state.segments.length;
     const starTotal = state.segments.filter((s) => s.starred).length;
     el.segCountLabel.textContent = state.onlyStarred
-      ? `收藏难句 ${starTotal} / ${total}`
+      ? `已标记 ${starTotal} / ${total}`
       : `全部句子（共 ${total} 句）`;
 
     state.segments.forEach((seg, idx) => {
@@ -463,13 +923,6 @@
       time.textContent = `${(seg.end - seg.start).toFixed(1)}s`;
       top.append(num, time);
 
-      if (seg.bestScore != null) {
-        const sc = document.createElement('span');
-        sc.className = 'film-score';
-        sc.textContent = `${seg.bestScore}分`;
-        top.appendChild(sc);
-      }
-
       const preview = document.createElement('div');
       preview.className = 'film-preview';
       preview.textContent = state.blindMask ? '（盲听遮罩中）' : (seg.note || `片段 ${idx + 1}`);
@@ -478,7 +931,7 @@
       const starBtn = document.createElement('button');
       starBtn.type = 'button';
       starBtn.className = 'film-star-btn' + (seg.starred ? ' is-starred' : '');
-      starBtn.title = seg.starred ? '取消难句标记' : '标记为难句';
+      starBtn.title = seg.starred ? '取消标记' : '标记本句';
       starBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
       starBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -503,11 +956,11 @@
     });
   }
 
-  // ==================== 播放与跟读录音 ====================
+  // ==================== 播放与跟读回放 ====================
   function startPlayback(fromStart) {
     if (!mediaEl) return;
     stopUserPlayback();
-    if (state.isRecording) stopRecording();
+    if (state.isRecording) cancelRecording('start_playback');
     const seg = getActiveSegment();
     if (seg && (fromStart || mediaEl.currentTime < seg.start || mediaEl.currentTime >= seg.end - 0.04)) {
       mediaEl.currentTime = seg.start;
@@ -525,6 +978,10 @@
     if (mediaEl) mediaEl.pause();
     state.isPlaying = false;
     state.compareAltActive = false;
+    if (state.altCompareTimer) {
+      clearTimeout(state.altCompareTimer);
+      state.altCompareTimer = null;
+    }
     cancelAnimationFrame(playRaf);
     updatePlayBtnIcon();
     redrawAllCanvases();
@@ -534,12 +991,16 @@
     userAudioEl.pause();
     userAudioEl.currentTime = 0;
     state.compareAltActive = false;
+    if (state.altCompareTimer) {
+      clearTimeout(state.altCompareTimer);
+      state.altCompareTimer = null;
+    }
   }
 
   function stopAllPlayback() {
     pausePlayback();
     stopUserPlayback();
-    if (state.isRecording) stopRecording();
+    cancelRecording('stop_all');
   }
 
   function updatePlayBtnIcon() {
@@ -557,11 +1018,12 @@
         mediaEl.pause();
         state.isPlaying = false;
         updatePlayBtnIcon();
-        setTimeout(() => {
+        state.altCompareTimer = setTimeout(() => {
+          state.altCompareTimer = null;
           if (!state.compareAltActive) return;
           state.compareAltActive = false;
           playUserRecording();
-        }, 320);
+        }, 300);
         return;
       }
       if (state.loopSentence) {
@@ -574,96 +1036,6 @@
     }
     redrawAllCanvases();
     playRaf = requestAnimationFrame(tickPlayback);
-  }
-
-  async function startRecording() {
-    pausePlayback();
-    stopUserPlayback();
-    el.micWarning.hidden = true;
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      el.micWarning.hidden = false;
-      el.micWarning.textContent = '当前非 HTTPS 网址，浏览器禁止访问麦克风。请改用电脑打开、部署至 HTTPS，或点「示范试测 / 导入录音」体验叠影评分。';
-      return;
-    }
-
-    try {
-      recStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
-      });
-    } catch (_) {
-      el.micWarning.hidden = false;
-      el.micWarning.textContent = '未能获得麦克风权限，请在浏览器地址栏允许访问后重试。';
-      return;
-    }
-
-    const ctx = getAudioContext();
-    recSource = ctx.createMediaStreamSource(recStream);
-    recNode = ctx.createScriptProcessor(2048, 1, 1);
-    recChunks = [];
-    state.livePitchPoints = [];
-    state.isRecording = true;
-    recStartPerf = performance.now();
-    const liveMidis = [];
-
-    recNode.onaudioprocess = (ev) => {
-      if (!state.isRecording) return;
-      const input = ev.inputBuffer.getChannelData(0);
-      const copy = new Float32Array(input.length);
-      copy.set(input);
-      recChunks.push(copy);
-
-      let sum = 0;
-      for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
-      const rms = Math.sqrt(sum / copy.length);
-      el.micMeterBar.style.width = `${Math.min(100, Math.round(rms * 380))}%`;
-
-      const det = Core.yinDetectFrame(copy, ctx.sampleRate, 75, 580, 0.18);
-      if (det.hz > 0) {
-        const midi = Core.hzToMidi(det.hz);
-        liveMidis.push(midi);
-        const sorted = liveMidis.slice().sort((a, b) => a - b);
-        state.liveMedianMidi = sorted[Math.floor(sorted.length / 2)];
-        state.livePitchPoints.push({ elapsed: (performance.now() - recStartPerf) / 1000, midi });
-      }
-    };
-
-    recSource.connect(recNode);
-    recNode.connect(ctx.destination);
-
-    el.btnRecord.classList.add('is-recording');
-    el.recordLabel.textContent = '停止';
-    recLiveTimer = setInterval(redrawAllCanvases, 60);
-
-    const seg = getActiveSegment();
-    const maxRecMs = Math.min(16000, Math.max(4500, ((seg ? (seg.end - seg.start) : 3) + 3.5) * 1000));
-    recAutoStopTimer = setTimeout(() => { if (state.isRecording) stopRecording(); }, maxRecMs);
-  }
-
-  function stopRecording() {
-    if (!state.isRecording) return;
-    state.isRecording = false;
-    clearInterval(recLiveTimer);
-    clearTimeout(recAutoStopTimer);
-    el.btnRecord.classList.remove('is-recording');
-    el.recordLabel.textContent = '跟读';
-    el.micMeterBar.style.width = '0%';
-
-    if (recNode) { recNode.disconnect(); recNode = null; }
-    if (recSource) { recSource.disconnect(); recSource = null; }
-    if (recStream) { recStream.getTracks().forEach((t) => t.stop()); recStream = null; }
-
-    const totalLen = recChunks.reduce((acc, c) => acc + c.length, 0);
-    if (totalLen < 1024) {
-      showToast('录音时间太短，请重新跟读');
-      redrawAllCanvases();
-      return;
-    }
-
-    const merged = new Float32Array(totalLen);
-    let pos = 0;
-    for (const c of recChunks) { merged.set(c, pos); pos += c.length; }
-    evaluateUserShadowing(merged, audioCtx ? audioCtx.sampleRate : 24000);
   }
 
   function evaluateUserShadowing(pcm, sr) {
@@ -680,17 +1052,25 @@
     const userTrack = Core.extractPitchTrack(pcm, sr);
     state.compareResult = Core.comparePitchContours(state.refTrack, userTrack, state.compareMode);
 
+    const reliable = !!(state.compareResult && state.compareResult.ok && state.compareResult.alignedPoints && state.compareResult.alignedPoints.length >= 12);
     const seg = getActiveSegment();
-    if (seg && state.compareResult.ok) {
-      if (seg.bestScore == null || state.compareResult.score > seg.bestScore) {
-        seg.bestScore = state.compareResult.score;
-      }
+    if (seg && reliable) {
       seg.lastDiagnosis = state.compareResult.diagnosis;
       saveNoteForCurrent();
-      renderFilmstrip();
     }
 
-    updateScoreRingUI();
+    // 跟读表现单独留存，绝不自动改变 FSRS 复习调度
+    if (window.ShadowJpBridge && typeof window.ShadowJpBridge.recordShadowPractice === 'function') {
+      window.ShadowJpBridge.recordShadowPractice({
+        clipId: state.currentClipId || state.sourceId,
+        sceneId: state.currentSceneId || '',
+        contourSimilarity: reliable ? state.compareResult.score : null,
+        reliable,
+        durationSec: Number((pcm.length / sr).toFixed(2)),
+      });
+    }
+
+    updateFeedbackStripUI();
     redrawAllCanvases();
   }
 
@@ -703,7 +1083,7 @@
       speedFactor: 1.05,
     });
     evaluateUserShadowing(mockPcm, state.sampleRate);
-    showToast('已生成跨音域模拟跟读并完成语调叠影评分');
+    showToast('已生成跨音域模拟跟读，可点击交替连播对比');
   }
 
   async function importUserRecordingFile(file) {
@@ -712,7 +1092,7 @@
     closeSheet();
     try {
       const buf = await file.arrayBuffer();
-      const ctx = getAudioContext();
+      const ctx = getDecodeAudioContext();
       const decoded = await ctx.decodeAudioData(buf.slice(0));
       evaluateUserShadowing(new Float32Array(decoded.getChannelData(0)), decoded.sampleRate);
       showToast('已载入本地录音并完成叠影对比');
@@ -730,6 +1110,8 @@
 
   // ==================== 画布交互 ====================
   function redrawAllCanvases() {
+    if (!el.pitchCanvas || !el.waveCanvas) return;
+    if (el.pitchCanvas.offsetParent === null) return;
     pitchMetrics = View.drawPitchOverlay(el.pitchCanvas, {
       activeSegment: getActiveSegment(),
       refTrack: state.refTrack,
@@ -809,7 +1191,74 @@
   el.waveCanvas.addEventListener('pointerup', finishWaveDrag);
   el.waveCanvas.addEventListener('pointercancel', finishWaveDrag);
 
-  // ==================== 句子拆分、合并与导出 ====================
+  // ==================== 切片构建、收藏与选点建卡 ====================
+  function buildCurrentSegmentAudioPayload() {
+    const seg = getActiveSegment();
+    if (!seg || !state.samples) return null;
+    const s0 = Math.max(0, Math.floor(seg.start * state.sampleRate));
+    const s1 = Math.min(state.samples.length, Math.ceil(seg.end * state.sampleRate));
+    if (s1 - s0 < Math.floor(state.sampleRate * 0.15)) return null;
+    const slice = state.samples.subarray(s0, s1);
+    const wavBytes = Core.encodeWav16(slice, state.sampleRate);
+    const wavBlob = new Blob([wavBytes], { type: 'audio/wav' });
+    const durationSec = Number(((s1 - s0) / state.sampleRate).toFixed(2));
+    return {
+      note: (el.noteInput.value || seg.note || '').trim(),
+      hint: seg.hint || '',
+      sourceTitle: state.sourceTitle || '精听录音',
+      audioType: state.audioType,
+      sourceCredit: state.sourceCredit,
+      license: state.license,
+      startSec: seg.start,
+      endSec: seg.end,
+      durationSec,
+      wavBlob,
+      example: state.currentExample,
+    };
+  }
+
+  async function bookmarkCurrentSegment() {
+    try {
+      const payload = buildCurrentSegmentAudioPayload();
+      if (!payload) {
+        showToast('当前没有可收藏的有效音频片段，请先拉宽 A/B 区间');
+        return;
+      }
+      if (!window.ShadowJpBridge || !window.ShadowJpBridge.bookmarkStageClip) {
+        showToast('学习数据模块尚未就绪，请稍后重试');
+        return;
+      }
+      closeSheet();
+      const res = await window.ShadowJpBridge.bookmarkStageClip(payload);
+      if (res && res.sceneId) {
+        state.currentSceneId = res.sceneId;
+        state.currentClipId = res.clipId || '';
+        state.currentMaterialId = res.materialId || '';
+      }
+    } catch (err) {
+      showToast(`收藏失败：${err && err.message ? err.message : '未知错误'}`);
+    }
+  }
+
+  function openEnrollModalFromStage(prefillChunk) {
+    const payload = buildCurrentSegmentAudioPayload();
+    if (!payload) {
+      showToast('当前没有可用的音频切片，请先载入音频或示例');
+      return;
+    }
+    let selectedText = '';
+    if (el.noteInput && el.noteInput.selectionStart !== el.noteInput.selectionEnd) {
+      selectedText = el.noteInput.value.slice(el.noteInput.selectionStart, el.noteInput.selectionEnd).trim();
+    }
+    closeSheet();
+    if (window.ShadowJpBridge && window.ShadowJpBridge.openCreateCardFromStage) {
+      window.ShadowJpBridge.openCreateCardFromStage(Object.assign({}, payload, {
+        selectedText,
+        prefillChunk: prefillChunk || null,
+      }));
+    }
+  }
+
   function splitCurrentSegment() {
     const seg = getActiveSegment();
     if (!seg) return;
@@ -817,7 +1266,7 @@
     if (splitT <= seg.start + 0.25 || splitT >= seg.end - 0.25) splitT = 0.5 * (seg.start + seg.end);
     if (seg.end - seg.start < 0.6) { showToast('本句时长太短，无法拆分'); return; }
     state.segments.splice(state.activeIndex + 1, 0, {
-      start: Number(splitT.toFixed(3)), end: seg.end, note: '', hint: '', starred: false, bestScore: null, lastDiagnosis: '',
+      start: Number(splitT.toFixed(3)), end: seg.end, note: '', hint: '', starred: false, lastDiagnosis: '',
     });
     seg.end = Number(splitT.toFixed(3));
     selectSegment(state.activeIndex, false);
@@ -849,49 +1298,14 @@
     showToast('已导出本句 16-bit WAV 切片');
   }
 
-  async function saveCurrentSegmentAsSceneCard() {
-    try {
-      const seg = getActiveSegment();
-      if (!seg || !state.samples) { showToast('当前没有可收藏的音频片段'); return; }
-      if (!window.ShadowJpBridge || !window.ShadowJpBridge.saveStageClipAsScene) {
-        showToast('日语工坊模块尚未就绪，请稍后重试');
-        return;
-      }
-      const s0 = Math.max(0, Math.floor(seg.start * state.sampleRate));
-      const s1 = Math.min(state.samples.length, Math.ceil(seg.end * state.sampleRate));
-      if (s1 - s0 < Math.floor(state.sampleRate * 0.15)) {
-        showToast('当前句子过短，请先拉宽 A/B 区间');
-        return;
-      }
-      const slice = state.samples.subarray(s0, s1);
-      const wavBytes = Core.encodeWav16(slice, state.sampleRate);
-      const wavBlob = new Blob([wavBytes], { type: 'audio/wav' });
-      const durationSec = Number(((s1 - s0) / state.sampleRate).toFixed(2));
-      closeSheet();
-      const saved = await window.ShadowJpBridge.saveStageClipAsScene({
-        note: (el.noteInput.value || seg.note || '').trim(),
-        hint: seg.hint || '',
-        sourceTitle: state.sourceTitle || '精听录音',
-        durationSec,
-        wavBlob,
-      });
-      if (saved && el.btnSaveSceneCard) {
-        el.btnSaveSceneCard.textContent = '已存句卡';
-        setTimeout(() => { if (el.btnSaveSceneCard) el.btnSaveSceneCard.textContent = '存为句卡'; }, 1600);
-      }
-    } catch (err) {
-      showToast(`存为句卡失败：${err && err.message ? err.message : '未知错误'}`);
-    }
-  }
-
   function exportAnkiCsvAction() {
     if (state.segments.length === 0) return;
     const list = state.onlyStarred ? state.segments.filter((s) => s.starred) : state.segments;
-    if (list.length === 0) { showToast('当前没有收藏的难句'); return; }
+    if (list.length === 0) { showToast('当前没有标记的句子'); return; }
     const csv = Core.exportAnkiCsv(state.sourceTitle, list);
     downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${state.sourceTitle}_复习卡片.csv`);
     closeSheet();
-    showToast(`已导出 ${list.length} 条 Anki 复习卡片`);
+    showToast(`已导出 ${list.length} 条 CSV 卡片`);
   }
 
   function downloadBlob(blob, filename) {
@@ -906,11 +1320,11 @@
   // ==================== 扫码弹窗 ====================
   function renderLanQr(urlStr) {
     if (!urlStr || !QR) {
-      el.lanQrBox.innerHTML = '<span style="font-size:12px;color:#63564D">请输入有效网址生成二维码</span>';
+      el.lanQrBox.textContent = '请输入有效网址生成二维码';
       return;
     }
     try { el.lanQrBox.innerHTML = QR.toSvg(urlStr.trim(), 184); }
-    catch (err) { el.lanQrBox.innerHTML = `<span style="font-size:12px;color:#DC2626">${err.message}</span>`; }
+    catch (err) { el.lanQrBox.textContent = err.message; }
   }
 
   function openLanModal() {
@@ -919,7 +1333,7 @@
     const isHttp = window.location.protocol === 'http:' || window.location.protocol === 'https:';
     if (!isHttp) {
       el.lanUrlInput.value = '';
-      el.lanHint.textContent = '请双击「启动桌面App.bat」开启局域网服务，或粘贴已部署的 HTTPS 网址。';
+      el.lanHint.textContent = '请先启动本地服务，或粘贴已部署的 HTTPS 网址。';
       renderLanQr('');
       return;
     }
@@ -929,7 +1343,7 @@
         const target = info.lanUrl || window.location.href;
         el.lanUrlInput.value = target;
         el.lanHint.textContent = info.lanUrl
-          ? `已探测到局域网 IP（${info.ip}）。提示：同 Wi-Fi HTTP 下可完整精听切句，iPhone 实时麦克风录音需 HTTPS（见指南）。`
+          ? `已探测到局域网 IP（${info.ip}）。iPhone 实时麦克风录音需通过 HTTPS 访问。`
           : '未探测到局域网地址，当前显示本页地址。';
         renderLanQr(target);
       })
@@ -940,26 +1354,18 @@
       });
   }
 
-  // ==================== 事件绑定 ====================
-  el.demoSelect.addEventListener('change', () => loadDemoPack(el.demoSelect.value));
-  el.demoSelectSheet.addEventListener('change', () => {
-    loadDemoPack(el.demoSelectSheet.value);
-    closeSheet();
-  });
-
+  // ==================== 字幕加载与事件绑定 ====================
   async function loadSubtitleFile(file) {
     if (!file) return;
     closeSheet();
     try {
       const txt = await file.text();
-      const JP = window.ShadowJpCore;
       if (!JP) return;
       const segs = JP.parseTimedTranscript(txt, state.duration);
       if (!segs || segs.length === 0) {
         showToast('未识别到有效 .srt / .vtt / .lrc 时间轴');
         return;
       }
-      // 限制在当前音频长度之内，若尚未导入长音频也允许作为完整句卡时间轴载入
       const dur = state.duration || 3600;
       const mapped = segs.map((s) => ({
         start: Math.min(dur, s.start),
@@ -967,7 +1373,6 @@
         note: s.note,
         hint: s.hint,
         starred: false,
-        bestScore: null,
         lastDiagnosis: '',
       })).filter((s) => s.end > s.start + 0.05);
       if (mapped.length === 0) {
@@ -977,10 +1382,29 @@
       state.segments = mapped;
       selectSegment(0, false);
       renderFilmstrip();
-      showToast(`已按字幕/歌词精准切分 ${mapped.length} 句并填好台词`);
+      showToast(`已按字幕/歌词切分 ${mapped.length} 句并填好台词`);
     } catch (_) {
       showToast('读取字幕文件失败');
     }
+  }
+
+  el.demoSelect.addEventListener('change', () => loadDemoPack(el.demoSelect.value));
+  el.demoSelectSheet.addEventListener('change', () => {
+    loadDemoPack(el.demoSelectSheet.value);
+    closeSheet();
+  });
+
+  if (el.btnStageToggleKana) {
+    el.btnStageToggleKana.addEventListener('click', () => {
+      state.showExampleKana = !state.showExampleKana;
+      renderStageExampleUI();
+    });
+  }
+  if (el.btnStageToggleZh) {
+    el.btnStageToggleZh.addEventListener('click', () => {
+      state.showExampleZh = !state.showExampleZh;
+      renderStageExampleUI();
+    });
   }
 
   el.btnImportMedia.addEventListener('click', () => el.fileImportMedia.click());
@@ -1107,8 +1531,10 @@
 
   el.btnExportWav.addEventListener('click', exportCurrentWavSlice);
   el.btnSExportWav.addEventListener('click', exportCurrentWavSlice);
-  if (el.btnSaveSceneCard) el.btnSaveSceneCard.addEventListener('click', saveCurrentSegmentAsSceneCard);
-  if (el.btnSSaveScene) el.btnSSaveScene.addEventListener('click', saveCurrentSegmentAsSceneCard);
+  if (el.btnSaveSceneCard) el.btnSaveSceneCard.addEventListener('click', bookmarkCurrentSegment);
+  if (el.btnSSaveScene) el.btnSSaveScene.addEventListener('click', bookmarkCurrentSegment);
+  if (el.btnEnrollReview) el.btnEnrollReview.addEventListener('click', () => openEnrollModalFromStage(null));
+  if (el.btnSEnrollReview) el.btnSEnrollReview.addEventListener('click', () => openEnrollModalFromStage(null));
   el.btnExportCsv.addEventListener('click', exportAnkiCsvAction);
   el.btnSExportCsv.addEventListener('click', exportAnkiCsvAction);
 
@@ -1132,6 +1558,8 @@
   });
 
   window.addEventListener('keydown', (e) => {
+    const stageEl = document.getElementById('theater-stage');
+    if (!stageEl || stageEl.hidden) return;
     const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     if (e.code === 'Space') { e.preventDefault(); state.isPlaying ? pausePlayback() : startPlayback(false); }
@@ -1149,7 +1577,7 @@
     resizeRaf = requestAnimationFrame(redrawAllCanvases);
   }
   window.addEventListener('resize', scheduleRedraw);
-  if (typeof ResizeObserver !== 'undefined') {
+  if (typeof ResizeObserver !== 'undefined' && el.pitchCanvas && el.pitchCanvas.parentElement) {
     const ro = new ResizeObserver(scheduleRedraw);
     ro.observe(el.pitchCanvas.parentElement);
   }
@@ -1158,11 +1586,18 @@
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
-  // ==================== 桥接给日语工坊的跨视图跟读接口 ====================
+  // ==================== 桥接接口 ====================
   function loadCustomPack(pack) {
     stopAllPlayback();
     state.sourceId = pack.id;
     state.sourceTitle = pack.title;
+    state.audioType = 'synthetic_temp';
+    state.sourceCredit = '内置拍调合成';
+    state.license = '项目内置合成';
+    state.currentExample = null;
+    state.currentSceneId = '';
+    state.currentClipId = '';
+    state.currentMaterialId = '';
     state.isVideo = false;
     state.samples = pack.samples;
     state.sampleRate = pack.sampleRate;
@@ -1170,6 +1605,7 @@
     state.wavePeaks = Core.buildWaveformPeaks(pack.samples, 480);
     state.compareMode = pack.mode || 'relative';
     updateCompareModeUI();
+    updateOriginBadgeUI();
 
     const wavBytes = Core.encodeWav16(pack.samples, pack.sampleRate);
     attachMediaSource(new Blob([wavBytes], { type: 'audio/wav' }), false);
@@ -1180,26 +1616,26 @@
       note: s.note || '',
       hint: s.hint || '',
       starred: false,
-      bestScore: null,
       lastDiagnosis: '',
     }));
 
     el.sourceTitleDisplay.textContent = state.sourceTitle;
     el.videoWrap.hidden = true;
     el.btnToggleVideo.hidden = true;
+    renderStageExampleUI();
     selectSegment(0, true);
     renderFilmstrip();
   }
 
   async function decodeAudioWithTimeout(arrayBuf, timeoutMs) {
-    const ctx = getAudioContext();
+    const ctx = getDecodeAudioContext();
     return new Promise((resolve, reject) => {
       let done = false;
       const timer = setTimeout(() => {
         if (done) return;
         done = true;
         reject(new Error('音频解码超时'));
-      }, timeoutMs || 4000);
+      }, timeoutMs || 4500);
       ctx.decodeAudioData(arrayBuf.slice(0))
         .then((buf) => {
           if (done) return;
@@ -1219,72 +1655,53 @@
   async function loadRealAudioClip(opts) {
     if (!opts || !opts.blob) return false;
     stopAllPlayback();
-    try {
-      const arrayBuf = await opts.blob.arrayBuffer();
-      let mono = null;
-      let sr = 24000;
-      let dur = 0;
+    state.sourceId = `clip:${opts.clipId || opts.key || Date.now()}`;
+    state.sourceTitle = opts.title || '个人原声切片';
+    state.audioType = opts.audioType || 'user_import';
+    state.sourceCredit = opts.sourceCredit || '本机保存的原声切片';
+    state.license = opts.license || '';
+    state.currentExample = null;
+    state.currentSceneId = opts.sceneId || '';
+    state.currentClipId = opts.clipId || opts.key || '';
+    state.currentMaterialId = opts.materialId || '';
+    state.isVideo = false;
 
-      // 16-bit PCM WAV 直接同步解码，零延迟且不依赖 AudioContext 硬件状态
-      const wavFast = Core.decodeWav16 ? Core.decodeWav16(arrayBuf) : null;
-      if (wavFast && wavFast.samples.length > 0) {
-        mono = wavFast.samples;
-        sr = wavFast.sampleRate;
-        dur = wavFast.duration;
-      } else {
-        const decoded = await decodeAudioWithTimeout(arrayBuf, 4000);
-        const ch0 = decoded.getChannelData(0);
-        mono = ch0;
-        if (decoded.numberOfChannels > 1) {
-          const ch1 = decoded.getChannelData(1);
-          mono = new Float32Array(ch0.length);
-          for (let i = 0; i < ch0.length; i++) mono[i] = 0.5 * (ch0[i] + ch1[i]);
-        }
-        sr = decoded.sampleRate;
-        dur = decoded.duration;
-      }
-
-      state.sourceId = `clip:${opts.key || Date.now()}`;
-      state.sourceTitle = opts.title || '句卡真人原声';
-      state.isVideo = false;
-      state.samples = mono;
-      state.sampleRate = sr;
-      state.duration = dur;
-      state.wavePeaks = Core.buildWaveformPeaks(mono, 480);
-      state.compareMode = 'relative';
-      updateCompareModeUI();
-
-      attachMediaSource(opts.blob, false);
-      state.segments = [{
-        start: 0,
-        end: Number(dur.toFixed(3)),
-        note: opts.note || '',
-        hint: opts.hint || '已载入真人原声切片，点下方绿色按钮直接跟读对比语调',
-        starred: false,
-        bestScore: null,
-        lastDiagnosis: '',
-      }];
-
-      el.sourceTitleDisplay.textContent = state.sourceTitle;
-      el.videoWrap.hidden = true;
-      el.btnToggleVideo.hidden = true;
-      selectSegment(0, false);
-      renderFilmstrip();
-      return true;
-    } catch (_) {
-      showToast('真人音频解码失败，请尝试重新绑定常见 MP3 / WAV / M4A 片段');
+    const ok = await decodeAndMountBlob(opts.blob, {
+      note: opts.note || '',
+      hint: opts.hint || '已载入本机原声切片，可反复听或开口跟读',
+    });
+    if (!ok) {
+      showToast('原声音频解码失败，请尝试重新关联常见 MP3 / WAV / M4A 片段');
       return false;
     }
+
+    updateOriginBadgeUI();
+    el.sourceTitleDisplay.textContent = state.sourceTitle;
+    el.videoWrap.hidden = true;
+    el.btnToggleVideo.hidden = true;
+    renderStageExampleUI();
+    selectSegment(0, !!opts.autoPlay);
+    renderFilmstrip();
+    return true;
   }
 
   window.ShadowAppBridge = {
     loadCustomPack,
     loadRealAudioClip,
+    loadCuratedExample,
+    loadDemoPack,
+    triggerImportMedia: () => el.fileImportMedia && el.fileImportMedia.click(),
+    applyPreset: applyPresetToStage,
+    stopAllActivity: () => {
+      stopAllPlayback();
+      suspendDecodeContext();
+    },
     redraw: redrawAllCanvases,
     showToast,
+    getAudioSessionState: () => (audioSession ? audioSession.getState() : null),
   };
 
   syncRangePct(el.sensRange);
   applyTheme();
-  loadDemoPack('jp-pitch');
+  loadDemoPack('jp-pitch', true);
 })();

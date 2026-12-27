@@ -208,14 +208,52 @@
   }
 
   /**
+   * 严格区分「声调未知 (null)」与「0型平板型 (0)」(P0-3)
+   * 绝不让 Number(null) / Number('') 误变成 0
+   */
+  function parseAccentValue(val) {
+    if (val === null || val === undefined) return null;
+    if (typeof val === 'boolean') return null;
+    if (typeof val === 'number') {
+      if (!Number.isFinite(val) || val < 0) return null;
+      return Math.trunc(val);
+    }
+    const s = String(val).trim();
+    if (!s || s === 'unknown' || s === '待确认' || s === '--') return null;
+    if (/^\d+$/.test(s)) return parseInt(s, 10);
+    return null;
+  }
+
+  /**
+   * 检查文本是否含日文汉字（用于防止删汉字伪造残缺假名, P0-4）
+   */
+  function containsKanji(text) {
+    return /[\u4e00-\u9faf\u3400-\u4dbf々ヶ]/.test(String(text || ''));
+  }
+
+  /**
    * 按标准东京方言计算每一拍的高低（'L' / 'H'）及后续助词「が」的高低
    * @param {string[]} morae 拍数组
-   * @param {number} accent 核型编号：0=平板, 1=头高, 2..N-1=中高, N=尾高
+   * @param {number|null|undefined} accent 核型编号：null=未知, 0=平板, 1=头高, 2..N-1=中高, N=尾高
    */
   function computePitchPattern(morae, accent) {
     const n = morae.length;
-    if (n === 0) return { morae: [], accent: 0, typeName: '', levels: [], particleLevel: 'H', dropAfter: -1 };
-    const acc = Math.max(0, Math.min(n, Math.trunc(accent || 0)));
+    const parsedAcc = parseAccentValue(accent);
+    if (n === 0) {
+      return { morae: [], accent: parsedAcc, unknown: parsedAcc === null, typeName: parsedAcc === null ? '声调待确认' : '', levels: [], particleLevel: parsedAcc === null ? null : 'H', dropAfter: -1 };
+    }
+    if (parsedAcc === null) {
+      return {
+        morae,
+        accent: null,
+        unknown: true,
+        typeName: '声调待确认',
+        levels: [],
+        particleLevel: null,
+        dropAfter: -1,
+      };
+    }
+    const acc = Math.max(0, Math.min(n, parsedAcc));
     const levels = new Array(n);
     let particleLevel = 'H';
     let typeName = '';
@@ -247,7 +285,7 @@
       dropAfter = acc - 1;
     }
 
-    return { morae, accent: acc, typeName, levels, particleLevel, dropAfter };
+    return { morae, accent: acc, unknown: false, typeName, levels, particleLevel, dropAfter };
   }
 
   // 高频易混声调词库（覆盖最经典的同音异调组 + 常用问候与音乐词）
@@ -938,10 +976,15 @@
     if (Array.isArray(obj.pitch)) {
       for (const p of obj.pitch) {
         if (p && p.kana) {
+          const acc = parseAccentValue(p.accent);
           pack.pitch.push({
+            id: p.id ? String(p.id).trim() : '',
             kanji: String(p.kanji || p.kana).trim(),
             kana: String(p.kana).trim(),
-            accent: Number.isFinite(Number(p.accent)) ? Math.max(0, Math.trunc(Number(p.accent))) : 0,
+            accent: acc,
+            accentSource: acc === null
+              ? (String(p.accentSource || 'unknown').trim() || 'unknown')
+              : (String(p.accentSource || 'import').trim() || 'import'),
             meaning: String(p.meaning || '').trim(),
             group: String(p.group || '自定义导入').trim(),
             note: String(p.note || '').trim(),
@@ -977,15 +1020,36 @@
     if (Array.isArray(obj.scenes)) {
       for (const s of obj.scenes) {
         if (s && s.jp) {
-          const kana = String(s.kana || s.jp).trim();
+          const jpText = String(s.jp).trim();
+          const rawKana = s.kana != null ? String(s.kana).trim() : '';
+          // P0-4：缺读音时允许留空，绝不通过删汉字伪造读音
+          const hasExplicitKana = rawKana.length > 0 && !(containsKanji(jpText) && rawKana === jpText);
+          const kana = hasExplicitKana ? rawKana : (!containsKanji(jpText) ? jpText : '');
+          const kanaStatus = s.kanaStatus === 'verified' && kana
+            ? 'verified'
+            : (s.kanaVerified === true && kana ? 'verified' : 'unverified');
+          const verifiedSpans = Array.isArray(s.verifiedSpans)
+            ? s.verifiedSpans
+              .filter((sp) => sp && sp.text && sp.reading)
+              .map((sp) => ({
+                id: String(sp.id || `sp_${sp.text}`),
+                text: String(sp.text).trim(),
+                reading: String(sp.reading).trim(),
+                verified: sp.verified !== false,
+              }))
+            : [];
+          const pAcc = parseAccentValue(s.pitchAccent);
           pack.scenes.push({
+            id: s.id ? String(s.id).trim() : '',
             category: String(s.category || '自定义句卡').trim(),
-            jp: String(s.jp).trim(),
+            jp: jpText,
             kana,
+            kanaStatus,
+            verifiedSpans,
             romaji: String(s.romaji || '').trim(),
             zh: String(s.zh || '').trim(),
-            pitchKana: String(s.pitchKana || kana.replace(/[、。！？!?]/g, '').slice(0, 8)).trim(),
-            pitchAccent: Number.isFinite(Number(s.pitchAccent)) ? Math.max(0, Math.trunc(Number(s.pitchAccent))) : 0,
+            pitchKana: s.pitchKana ? String(s.pitchKana).trim() : (kana ? kana.replace(/[、。！？!?]/g, '').slice(0, 10) : ''),
+            pitchAccent: pAcc,
             breakdown: Array.isArray(s.breakdown) ? s.breakdown : [],
             tip: String(s.tip || '自定义导入句卡').trim(),
             custom: true,
@@ -1014,12 +1078,25 @@
     let addedVerbs = 0;
     let addedScenes = 0;
 
-    const pitchKeys = new Set([...PITCH_LEXICON, ...cur.pitch].map((x) => `${x.kanji}|${x.kana}|${x.accent}`));
+    const existingPitchAll = [...PITCH_LEXICON, ...cur.pitch];
+    const pitchExactKeys = new Set(existingPitchAll.map((x) => `${x.kanji}|${x.kana}|${x.accent === null || x.accent === undefined ? 'null' : x.accent}`));
+    const knownWordKana = new Set(
+      existingPitchAll
+        .filter((x) => parseAccentValue(x.accent) !== null)
+        .map((x) => `${x.kanji}|${x.kana}`)
+    );
     for (const p of incoming.pitch) {
-      const k = `${p.kanji}|${p.kana}|${p.accent}`;
-      if (!pitchKeys.has(k)) {
-        pitchKeys.add(k);
-        cur.pitch.unshift(p);
+      const acc = parseAccentValue(p.accent);
+      const wordKey = `${p.kanji}|${p.kana}`;
+      const exactKey = `${wordKey}|${acc === null ? 'null' : acc}`;
+      // P0-3：未知声调不覆盖也不在已有已知词条旁强插伪 0 型；如果库里已有明确声调的同词，则跳过未知占位条
+      if (acc === null && knownWordKana.has(wordKey)) {
+        continue;
+      }
+      if (!pitchExactKeys.has(exactKey)) {
+        pitchExactKeys.add(exactKey);
+        if (acc !== null) knownWordKana.add(wordKey);
+        cur.pitch.unshift(Object.assign({}, p, { accent: acc }));
         addedPitch++;
       }
     }
@@ -1034,10 +1111,11 @@
       }
     }
 
-    const sceneKeys = new Set([...JP_SCENES, ...cur.scenes].map((x) => x.jp));
+    const sceneKeys = new Set([...JP_SCENES, ...cur.scenes].map((x) => (x.id ? `id:${x.id}` : `jp:${x.jp}`)));
     for (const s of incoming.scenes) {
-      if (!sceneKeys.has(s.jp)) {
-        sceneKeys.add(s.jp);
+      const key = s.id ? `id:${s.id}` : `jp:${s.jp}`;
+      if (!sceneKeys.has(key)) {
+        sceneKeys.add(key);
         cur.scenes.unshift(s);
         addedScenes++;
       }
@@ -1053,7 +1131,7 @@
   }
 
   // 一键复制给任意 AI 生成新词包的标准提示词
-  const AI_PACK_PROMPT = `请帮我生成一份用于《语调叠影精听复读工坊》导入的日语学习内容包（纯 JSON，不要加多余解释），主题是：【在这里填你想学的主题，例如：JLPT N4 高频生活口语 / 《孤独摇滚》经典台词 / 旅游购物 20 句】。
+  const AI_PACK_PROMPT = `请帮我生成一份用于 ひとこと（Hitokoto）导入的日语学习内容包（纯 JSON，不要加多余解释），主题是：【在这里填你想学的主题，例如：JLPT N4 高频生活口语 / 《孤独摇滚》经典台词 / 旅游购物 20 句】。
 
 严格按以下 JSON 结构输出：
 {
@@ -1140,11 +1218,14 @@
         const key = `p:${p.kanji}|${p.kana}`;
         if (seen.has(key)) continue;
         seen.add(key);
+        const acc = parseAccentValue(p.accent);
+        const accLabel = acc === null ? '声调待确认' : `${acc}型`;
         results.push({
           kind: 'pitch',
           word: p.kanji,
           reading: p.kana,
-          gloss: `${p.meaning}（${p.accent}型，${p.note || p.group || '声调词库'}）`,
+          accent: acc,
+          gloss: `${p.meaning}（${accLabel}，${p.note || p.group || '声调词库'}）`,
           jlpt: '本机声调库',
           verbGroup: '',
         });
@@ -1195,6 +1276,7 @@
 
   /**
    * 将精听主舞台当前句台词（支持单行日语或双行中日字幕）解析为场景句卡对象
+   * P0-4：严格区分原文、完整读音与可批改答案，绝不通过删除汉字伪造残缺假名
    */
   function splitStageNoteToScene(noteText, hintText, sourceTitle) {
     const lines = String(noteText || '')
@@ -1204,20 +1286,309 @@
     const jp = lines[0] || `${sourceTitle || '精听录音'} 收藏片段`;
     const zh = lines.length >= 2
       ? lines.slice(1).join(' / ')
-      : (String(hintText || '').trim() || `摘自「${sourceTitle || '精听主舞台'}」的真人原声片段`);
-    const kanaOnly = jp.replace(/[^\u3040-\u30ffー]/g, '');
+      : (String(hintText || '').trim() || `摘自「${sourceTitle || '精听主舞台'}」的原声片段`);
+    const hasKanji = containsKanji(jp);
     return {
-      category: '精听真人收藏',
+      category: '精听原声收藏',
       jp,
-      kana: kanaOnly.length >= 2 ? kanaOnly : jp,
+      kana: hasKanji ? '' : jp,
+      kanaStatus: 'unverified',
+      verifiedSpans: [],
       romaji: '',
       zh,
-      pitchKana: kanaOnly.slice(0, 12) || jp.slice(0, 10),
-      pitchAccent: 0,
+      pitchKana: '',
+      pitchAccent: null,
       breakdown: [],
-      tip: String(hintText || '').trim() || `从精听舞台「${sourceTitle || '本地音频'}」切片收藏，支持真人慢放与送回舞台跟读。`,
+      tip: String(hintText || '').trim() || `从精听舞台「${sourceTitle || '本地音频'}」切片收藏，支持慢放、盲听与送回舞台跟读。`,
     };
   }
+
+  /**
+   * 仅核对某个局部词块时，只将该范围标记为可自动听写，不自动确认整句 (P0-4)
+   */
+  function verifySceneSpan(scene, spanText, reading) {
+    const target = String(spanText || '').trim();
+    const read = String(reading || '').trim();
+    if (!scene || !target || !read) return scene;
+    const prev = Array.isArray(scene.verifiedSpans) ? scene.verifiedSpans.slice() : [];
+    const idx = prev.findIndex((x) => x.text === target);
+    const nextItem = { id: `sp_${target}`, text: target, reading: read, verified: true };
+    if (idx >= 0) prev[idx] = nextItem;
+    else prev.push(nextItem);
+    return Object.assign({}, scene, { verifiedSpans: prev });
+  }
+
+  /**
+   * 修改原文或读音时，自动将受影响确认状态重置为待核对 (P0-4)
+   */
+  function updateSceneTextAndResetVerification(scene, nextJp, nextKana) {
+    if (!scene) return scene;
+    const jpChanged = nextJp !== undefined && String(nextJp).trim() !== String(scene.jp || '').trim();
+    const kanaChanged = nextKana !== undefined && String(nextKana).trim() !== String(scene.kana || '').trim();
+    const finalJp = nextJp !== undefined ? String(nextJp).trim() : String(scene.jp || '').trim();
+    const finalKana = nextKana !== undefined ? String(nextKana).trim() : String(scene.kana || '').trim();
+    let verifiedSpans = Array.isArray(scene.verifiedSpans) ? scene.verifiedSpans.slice() : [];
+    if (jpChanged) {
+      verifiedSpans = verifiedSpans.filter((sp) => sp && sp.text && finalJp.includes(sp.text));
+    }
+    return Object.assign({}, scene, {
+      jp: finalJp,
+      kana: finalKana,
+      kanaStatus: (jpChanged || kanaChanged || !finalKana) ? 'unverified' : (scene.kanaStatus || 'unverified'),
+      verifiedSpans,
+    });
+  }
+
+  /**
+   * 判断某句或某局部词块是否允许进入自动听写批改 (P0-4)
+   */
+  function isDictationEligible(scene, targetText) {
+    if (!scene) return false;
+    if (targetText) {
+      const t = String(targetText).trim();
+      const spans = Array.isArray(scene.verifiedSpans) ? scene.verifiedSpans : [];
+      const hit = spans.find((sp) => sp && sp.verified && sp.text === t && sp.reading);
+      if (hit) return true;
+      return scene.kanaStatus === 'verified' && !!scene.kana && t === String(scene.jp || '').trim();
+    }
+    return scene.kanaStatus === 'verified' && !!scene.kana && !containsKanji(scene.kana);
+  }
+
+  /**
+   * v0.2 精选示范素材（双起点共用，逐字核对读音与可选词块，音频类型诚实标为临时合成待替换真人）
+   */
+  const CURATED_V02_EXAMPLES = [
+    {
+      materialId: 'mat_v02_densha',
+      sceneId: 'sc_v02_densha',
+      clipId: 'clip_v02_densha',
+      title: '示例 1：迟到让朋友先走',
+      intent: '说明原因与行动方向',
+      audioType: 'synthetic_temp',
+      sourceCredit: '项目内置共振峰合成示范（待替换经许可的真人录音）',
+      license: '内置合成占位（A07 验收需替换为真实人声与许可）',
+      jp: 'ごめん、電車に乗り遅れちゃった。先に行ってて。',
+      kana: 'ごめん、でんしゃに のりおくれちゃった。さきに いってて。',
+      kanaStatus: 'verified',
+      romaji: 'Gomen, densha ni noriokurechatta. Saki ni ittete.',
+      zh: '抱歉，我没赶上电车。你先走吧。',
+      pitchKana: 'さきにいってて',
+      pitchAccent: null,
+      chunks: [
+        {
+          id: 'ck_densha',
+          text: '電車',
+          reading: 'でんしゃ',
+          accent: 0,
+          accentSource: 'verified',
+          role: '生活实词',
+          meaning: '电车',
+          prompt: '这句里说话人没赶上什么交通工具？',
+          answer: '電車（でんしゃ）：电车。',
+          contrast: '先单独听清「でんしゃ」，再放回整句里找出来。',
+          beginnerPick: true,
+        },
+        {
+          id: 'ck_noriokurechatta',
+          text: '乗り遅れちゃった',
+          reading: 'のりおくれちゃった',
+          accent: null,
+          accentSource: 'unknown',
+          role: '口语缩约',
+          meaning: '不小心没赶上（乗り遅れてしまった）',
+          prompt: '说话人为什么道歉？「ちゃった」在这里带什么语气？',
+          answer: '乗り遅れてしまった -> 乗り遅れちゃった，表示“没赶上（懊恼、不小心）”。',
+          contrast: '对比「聴いちゃう（忍不住听）」，同一个「ちゃう」在不同语境里可偏“忍不住”或“不小心”。',
+        },
+        {
+          id: 'ck_saki_ittete',
+          text: '先に行ってて',
+          reading: 'さきにいってて',
+          accent: null,
+          accentSource: 'unknown',
+          role: '行动方向',
+          meaning: '你先过去吧（先に行っていて）',
+          prompt: '最后一句是谁先行动？意思是“等我”还是“你先走”？',
+          answer: '先に行ってて（先に行っていて）= 你先去 / 先走吧（对方先行动，不用原地等）。',
+          contrast: '对比「待ってて（你先等着）」：前者让你先走，后者让你原地等。',
+          experiencedPick: true,
+        },
+      ],
+      tip: '初学者可先从「電車（でんしゃ）」听起；有听觉经验者重点辨别「先に行ってて（先走）」和「待ってて（等着）」的行动方向。',
+    },
+    {
+      materialId: 'mat_v02_hodo',
+      sceneId: 'sc_v02_hodo',
+      clipId: 'clip_v02_hodo',
+      title: '示例 2：越听越喜欢这首歌',
+      intent: '表达喜好与程度变化',
+      audioType: 'synthetic_temp',
+      sourceCredit: '项目内置共振峰合成示范（待替换经许可的真人录音）',
+      license: '内置合成占位（A07 验收需替换为真实人声与许可）',
+      jp: 'この曲、聴けば聴くほど好きになるんだよね。',
+      kana: 'このきょく、きけば きくほど すきになるんだよね。',
+      kanaStatus: 'verified',
+      romaji: 'Kono kyoku, kikeba kiku hodo suki ni naru nda yo ne.',
+      zh: '这首歌越听越喜欢。',
+      pitchKana: 'きけばきくほど',
+      pitchAccent: null,
+      chunks: [
+        {
+          id: 'ck_kyoku',
+          text: 'この曲',
+          reading: 'このきょく',
+          accent: null,
+          accentSource: 'unknown',
+          role: '高频实词',
+          meaning: '这首歌 / 这首曲子',
+          prompt: '说话人在评价什么东西？',
+          answer: 'この曲（このきょく）：这首歌。',
+          contrast: '单独记住「曲（きょく）」的声音，避免和其它短词混淆。',
+          beginnerPick: true,
+        },
+        {
+          id: 'ck_kikeba_hodo',
+          text: '聴けば聴くほど',
+          reading: 'きけばきくほど',
+          accent: null,
+          accentSource: 'unknown',
+          role: '程度变化结构',
+          meaning: '越听越……（〜ば〜ほど）',
+          prompt: '说话人对这首歌的感受是怎么变化的？',
+          answer: '聴けば聴くほど（〜ば〜ほど）：越听越喜欢，表示一种变化随另一种变化加深。',
+          contrast: '只答“挺喜欢”会漏掉“越听越……”的递进结构；以后可用「考えれば考えるほど分からなくなる」检验迁移。',
+          experiencedPick: true,
+        },
+      ],
+      tip: '听这句时留意不要只靠「曲」和「好き」猜出“很喜欢”，重点把「〜ば〜ほど（越……越……）」钉牢。',
+    },
+    {
+      materialId: 'mat_v02_nebou',
+      sceneId: 'sc_v02_nebou',
+      clipId: 'clip_v02_nebou',
+      title: '示例 3：睡过头导致上课迟到',
+      intent: '说明原因与日常补洞',
+      audioType: 'synthetic_temp',
+      sourceCredit: '项目内置共振峰合成示范（待替换经许可的真人录音）',
+      license: '内置合成占位（A07 验收需替换为真实人声与许可）',
+      jp: '昨日、寝坊しちゃって、授業に遅れちゃった。',
+      kana: 'きのう、ねぼうしちゃって、じゅぎょうに おくれちゃった。',
+      kanaStatus: 'verified',
+      romaji: 'Kinou, neboushichatte, jugyou ni okurechatta.',
+      zh: '昨天睡过头了，结果上课迟到了。',
+      pitchKana: 'ねぼうしちゃって',
+      pitchAccent: null,
+      chunks: [
+        {
+          id: 'ck_nebou',
+          text: '寝坊',
+          reading: 'ねぼう',
+          accent: 0,
+          accentSource: 'verified',
+          role: '生活实词',
+          meaning: '睡过头 / 睡懒觉',
+          prompt: '说话人昨天早上发生了什么事才导致迟到？',
+          answer: '寝坊（ねぼう）：睡过头。常接「する -> 寝坊しちゃった」。',
+          contrast: '对比「聴いちゃう（忍不住）」，这里「寝坊しちゃった」偏“不小心弄糟了”。',
+          beginnerPick: true,
+          experiencedPick: true,
+        },
+        {
+          id: 'ck_jugyou',
+          text: '授業に遅れちゃった',
+          reading: 'じゅぎょうにおくれちゃった',
+          accent: null,
+          accentSource: 'unknown',
+          role: '助词搭配',
+          meaning: '上课迟到了（〜に遅れる）',
+          prompt: '说话人迟到了什么？注意前面用了哪个助词？',
+          answer: '授業（じゅぎょう）に遅れる：上课迟到。迟到的对象用助词「に」。',
+          contrast: '记住整体搭配「〜に遅れる」，不要只背孤立动词「遅れる」。',
+        },
+      ],
+      tip: '日常实词「寝坊（ねぼう）」和「授業（じゅぎょう）」高频但易卡壳，可单独抽成盲听卡。',
+    },
+    {
+      materialId: 'mat_v02_toita',
+      sceneId: 'sc_v02_toita',
+      clipId: 'clip_v02_toita',
+      title: '示例 4：提前放进冰箱的饮料',
+      intent: '提前准备与口语缩约',
+      audioType: 'synthetic_temp',
+      sourceCredit: '项目内置共振峰合成示范（待替换经许可的真人录音）',
+      license: '内置合成占位（A07 验收需替换为真实人声与许可）',
+      jp: 'さっきコンビニ寄っといたから、飲み物なら冷蔵庫に入れといたよ。',
+      kana: 'さっき コンビニ よっといたから、のみものなら れいぞうこに いれといたよ。',
+      kanaStatus: 'verified',
+      romaji: 'Sakki konbini yottoita kara, nomimono nara reizouko ni iretoita yo.',
+      zh: '刚才顺路去过便利店了，饮料的话我已经提前放进冰箱了哦。',
+      pitchKana: 'いれといたよ',
+      pitchAccent: null,
+      chunks: [
+        {
+          id: 'ck_nomimono',
+          text: '飲み物 / 冷蔵庫',
+          reading: 'のみもの / れいぞうこ',
+          accent: null,
+          accentSource: 'unknown',
+          role: '生活实词',
+          meaning: '饮料 / 冰箱',
+          prompt: '说话人把什么东西放在哪里了？',
+          answer: '飲み物（のみもの，饮料）放在了 冷蔵庫（れいぞうこ，冰箱）里。',
+          contrast: '先单独听熟这两个生活高频词，整句就不会被前面的语速带偏。',
+          beginnerPick: true,
+        },
+        {
+          id: 'ck_toita',
+          text: '寄っといた / 入れといた',
+          reading: 'よっといた / いれといた',
+          accent: null,
+          accentSource: 'unknown',
+          role: '口语缩约',
+          meaning: '提前做好（〜ておいた -> 〜といた）',
+          prompt: '「寄っといた」「入れといた」的完整形式是什么？表达什么含义？',
+          answer: '寄っておいた -> 寄っといた（顺路去过了）；入れておいた -> 入れといた（提前放好了）。',
+          contrast: '口语里「〜ておく」常缩成「〜とく」，过去式「〜ておいた」缩成「〜といた」。以后可用「買っといた（提前买好了）」验证迁移。',
+          experiencedPick: true,
+        },
+      ],
+      tip: '一句连用两次「〜ておいた -> 〜といた」，适合在精听舞台慢放跟读顺嘴后再抽卡盲听。',
+    },
+    {
+      materialId: 'mat_v02_kiku',
+      sceneId: 'sc_v02_kiku',
+      clipId: 'clip_v02_kiku',
+      title: '示例 5：不如直接问本人',
+      intent: '提出建议与助词方向',
+      audioType: 'synthetic_temp',
+      sourceCredit: '项目内置共振峰合成示范（待替换经许可的真人录音）',
+      license: '内置合成占位（A07 验收需替换为真实人声与许可）',
+      jp: 'その話、先輩に聞くより、本人に直接聞いたほうがいいよ。',
+      kana: 'そのはなし、せんぱいに きくより、ほんにんに ちょくせつ きいたほうがいいよ。',
+      kanaStatus: 'verified',
+      romaji: 'Sono hanashi, senpai ni kiku yori, honnin ni chokusetsu kiita hou ga ii yo.',
+      zh: '那件事与其问前辈，不如直接问本人比较好哦。',
+      pitchKana: 'ほんにんにきいたほうがいい',
+      pitchAccent: null,
+      chunks: [
+        {
+          id: 'ck_hito_ni_kiku',
+          text: '本人に直接聞く',
+          reading: 'ほんにんにちょくせつきく',
+          accent: null,
+          accentSource: 'unknown',
+          role: '助词搭配',
+          meaning: '直接向本人打听 / 问本人（人 + に + 聞く）',
+          prompt: '说话人建议由谁去问谁？「に聞く」在这里是“听”还是“问”？',
+          answer: '人 + に + 聞く = 向某人打听/询问。意思是“直接去问本人”，不是“本人来知道”。',
+          contrast: '「音楽を聴く」是听音乐，「先輩に聞く」是问前辈，助词「に」决定了动作方向。',
+          beginnerPick: true,
+          experiencedPick: true,
+        },
+      ],
+      tip: '对比「〜を聞く（听内容）」与「〜に聞く（向某人问）」，避免助词方向理解颠倒。',
+    },
+  ];
 
   /**
    * 导出日语场景句卡或错题假名为 Anki UTF-8 BOM CSV
@@ -1238,9 +1609,12 @@
     PITCH_LEXICON,
     BUILTIN_VERBS,
     JP_SCENES,
+    CURATED_V02_EXAMPLES,
     AI_PACK_PROMPT,
     getFlatKanaList,
     splitMorae,
+    parseAccentValue,
+    containsKanji,
     computePitchPattern,
     guessVerbGroup,
     conjugateVerb,
@@ -1254,6 +1628,9 @@
     searchOfflineLibrary,
     makeSceneClipKey,
     splitStageNoteToScene,
+    verifySceneSpan,
+    updateSceneTextAndResetVerification,
+    isDictationEligible,
     exportJpCardsCsv,
   };
 });

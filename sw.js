@@ -1,18 +1,22 @@
 /**
  * 语调叠影精听复读工坊：Service Worker 离线缓存（联网优先刷新，断网秒回缓存）
  */
-const CACHE_NAME = 'shadow-pitch-lab-v8';
+const CACHE_NAME = 'shadow-pitch-lab-v12';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './css/style.css',
+  './js/vendor/ts-fsrs-6.0.1.umd.js',
   './js/pitch-core.js',
   './js/demo-synth.js',
   './js/canvas-view.js',
   './js/qr.js',
   './js/jp-core.js',
+  './js/audio-session.js',
   './js/audio-store.js',
+  './js/study-core.js',
+  './js/study-store.js',
   './js/app.js',
   './js/jp-ui.js',
   './icons/apple-touch-icon.png',
