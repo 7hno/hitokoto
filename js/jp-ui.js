@@ -166,9 +166,10 @@
           dayKey: todayKey,
           practicedIds: Array.isArray(rawDaily.practicedIds) ? rawDaily.practicedIds.slice(0, 200) : [],
           breakthroughIds: Array.isArray(rawDaily.breakthroughIds) ? rawDaily.breakthroughIds.slice(0, 200) : [],
+          assistedIds: Array.isArray(rawDaily.assistedIds) ? rawDaily.assistedIds.slice(0, 200) : [],
           addedCardIds: Array.isArray(rawDaily.addedCardIds) ? rawDaily.addedCardIds.slice(0, 200) : [],
         }
-      : { dayKey: todayKey, practicedIds: [], breakthroughIds: [], addedCardIds: [] };
+      : { dayKey: todayKey, practicedIds: [], breakthroughIds: [], assistedIds: [], addedCardIds: [] };
 
     const rawGuided = raw.guidedSession && typeof raw.guidedSession === 'object' ? raw.guidedSession : null;
     const guidedSession = rawGuided && rawGuided.setId
@@ -178,7 +179,9 @@
           materialId: String(rawGuided.materialId || ''),
           step: ['listen', 'check', 'relisten', 'decide', 'summary'].includes(rawGuided.step) ? rawGuided.step : 'listen',
           firstRating: ['understood', 'partial', 'missed'].includes(rawGuided.firstRating) ? rawGuided.firstRating : null,
-          relistenRating: ['got_it', 'still_fuzzy'].includes(rawGuided.relistenRating) ? rawGuided.relistenRating : null,
+          relistenRating: ['got_it', 'with_hint', 'still_fuzzy'].includes(rawGuided.relistenRating) ? rawGuided.relistenRating : null,
+          listenPlayed: !!rawGuided.listenPlayed,
+          relistenPlayedClean: !!rawGuided.relistenPlayedClean,
           usedHint: !!rawGuided.usedHint,
           cardAddedId: String(rawGuided.cardAddedId || ''),
           cardAddedTarget: String(rawGuided.cardAddedTarget || ''),
@@ -216,7 +219,10 @@
   function ensureTodayDailyProgress() {
     const todayKey = StudyCore.getLocalDayKey(new Date());
     if (!st.v02Prefs.dailyProgress || st.v02Prefs.dailyProgress.dayKey !== todayKey) {
-      st.v02Prefs.dailyProgress = { dayKey: todayKey, practicedIds: [], breakthroughIds: [], addedCardIds: [] };
+      st.v02Prefs.dailyProgress = { dayKey: todayKey, practicedIds: [], breakthroughIds: [], assistedIds: [], addedCardIds: [] };
+    }
+    if (!Array.isArray(st.v02Prefs.dailyProgress.assistedIds)) {
+      st.v02Prefs.dailyProgress.assistedIds = [];
     }
     return st.v02Prefs.dailyProgress;
   }
@@ -233,6 +239,17 @@
     const dp = ensureTodayDailyProgress();
     if (!dp.practicedIds.includes(materialId)) dp.practicedIds.push(materialId);
     if (!dp.breakthroughIds.includes(materialId)) dp.breakthroughIds.push(materialId);
+    dp.assistedIds = dp.assistedIds.filter((id) => id !== materialId);
+    saveV02Prefs();
+  }
+
+  function recordDailyAssisted(materialId) {
+    if (!materialId) return;
+    const dp = ensureTodayDailyProgress();
+    if (!dp.practicedIds.includes(materialId)) dp.practicedIds.push(materialId);
+    if (!dp.breakthroughIds.includes(materialId) && !dp.assistedIds.includes(materialId)) {
+      dp.assistedIds.push(materialId);
+    }
     saveV02Prefs();
   }
 
@@ -1010,11 +1027,20 @@
       btn.classList.toggle('is-active', btn.getAttribute('data-preset') === st.v02Prefs.preset);
     });
 
-    // 首页顺序：短暂离开后优先恢复未完成的引导会话
+    // 首页入口层级：保证任意状态下只有一个实心主按钮，顶部提示条退为无重框轻细线，不与主按钮竞争
+    const gs = st.v02Prefs.guidedSession;
+    const hasUnfinishedGuided = !!(gs && gs.inProgress && gs.step !== 'summary' && getGuidedSetById(gs.setId));
+    const hasRealDue = model.queueInfo.dueCount > 0;
+    const hasNewPending = model.queueInfo.dueCount === 0 && model.queueInfo.newAvailableCount > 0;
+    const showDue = hasRealDue && !st.homeBrowseExample;
+    const recentTarget = !showDue && model.hasRecent && !st.homeBrowseExample
+      ? resolveRecentHomeTarget(model.lastSession, examples)
+      : null;
+    const showRecent = !!recentTarget;
+
+    // 未完成引导条：仅在主按钮被到期盲听占据时以轻细线呈现；无到期卡时主按钮本身即「继续带我学」，不重复堆叠
     if (el.btnHomeResumeGuided) {
-      const gs = st.v02Prefs.guidedSession;
-      const canResumeGuided = !!(gs && gs.inProgress && gs.step !== 'summary' && getGuidedSetById(gs.setId));
-      if (canResumeGuided) {
+      if (hasUnfinishedGuided && showDue) {
         const gSet = getGuidedSetById(gs.setId);
         const total = (gSet && gSet.materialIds ? gSet.materialIds.length : 3);
         const stepNames = { listen: '盲听自评', check: '核对词块', relisten: '遮住再听', decide: '决定下一步' };
@@ -1027,35 +1053,31 @@
       }
     }
 
-    // 首页入口层级：只有存在真正到期卡（dueCount > 0）时才以盲听为主；首次打开或无到期卡时以「带我学一句」为主按钮，盲听降次选
-    const gs = st.v02Prefs.guidedSession;
-    const hasUnfinishedGuided = !!(gs && gs.inProgress && gs.step !== 'summary' && getGuidedSetById(gs.setId));
-    const hasRealDue = model.queueInfo.dueCount > 0;
-    const hasNewPending = model.queueInfo.dueCount === 0 && model.queueInfo.newAvailableCount > 0;
-    const showDue = hasRealDue && !st.homeBrowseExample;
-    const recentTarget = !showDue && model.hasRecent && !st.homeBrowseExample
-      ? resolveRecentHomeTarget(model.lastSession, examples)
-      : null;
-    const showRecent = !!recentTarget;
-
-    // 次级盲听条：正在浏览例句但有到期卡，或无到期卡但有待首学新卡时轻盈提示，绝不抢占主按钮
+    // 次级盲听提示条：轻细线单行文字条，绝不与唯一实心主按钮竞争
     if (el.btnHomeDueBanner) {
       if (hasRealDue && !showDue) {
         el.btnHomeDueBanner.hidden = false;
         if (el.homeDueBannerText) {
           el.homeDueBannerText.textContent = `今日到期盲听：${model.queueInfo.dueCount} 张待复习`;
         }
-        if (el.homeDueBannerCta) el.homeDueBannerCta.textContent = '开始三分钟盲听';
+        if (el.homeDueBannerCta) el.homeDueBannerCta.textContent = '去盲听';
       } else if (hasNewPending) {
         el.btnHomeDueBanner.hidden = false;
         if (el.homeDueBannerText) {
           el.homeDueBannerText.textContent = `新卡待首学：已加入 ${model.queueInfo.newAvailableCount} 张盲听卡片`;
         }
-        if (el.homeDueBannerCta) el.homeDueBannerCta.textContent = '去盲听试一试';
+        if (el.homeDueBannerCta) el.homeDueBannerCta.textContent = '试练一下';
       } else {
         el.btnHomeDueBanner.hidden = true;
       }
     }
+
+    const guidedPrimaryText = (() => {
+      if (!hasUnfinishedGuided) return '带我学一句';
+      const gSet = getGuidedSetById(gs.setId);
+      const total = (gSet && gSet.materialIds ? gSet.materialIds.length : 3);
+      return `继续带我学（第 ${Math.min(gs.index + 1, total)} / ${total} 句）`;
+    })();
 
     const setHomeSecondaryBtn = (action, iconHtml, labelText) => {
       el.btnHomeGoListen.hidden = false;
@@ -1113,7 +1135,7 @@
       // 无到期卡时以「带我学一句」为主按钮，右侧保留原地播放键（不跳页即可听声）
       el.btnHomePrimary.dataset.action = 'start_guided';
       el.homePrimaryIcon.innerHTML = ICON_GUIDED_SVG;
-      el.homePrimaryLabel.textContent = hasUnfinishedGuided ? '继续带我学' : '带我学一句';
+      el.homePrimaryLabel.textContent = guidedPrimaryText;
 
       setHomeSecondaryBtn('play_home_recent', st.homePlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG, st.homePlaying ? '暂停播放' : '播放这句');
       el.btnHomeNextExample.hidden = false;
@@ -1142,7 +1164,7 @@
       // 首次打开或无到期卡时，「带我学一句」做主按钮，右侧原地播放这句
       el.btnHomePrimary.dataset.action = 'start_guided';
       el.homePrimaryIcon.innerHTML = ICON_GUIDED_SVG;
-      el.homePrimaryLabel.textContent = hasUnfinishedGuided ? '继续带我学' : '带我学一句';
+      el.homePrimaryLabel.textContent = guidedPrimaryText;
 
       setHomeSecondaryBtn('play_home_example', st.homePlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG, st.homePlaying ? '暂停播放' : '播放这句');
       el.btnHomeNextExample.hidden = false;
@@ -1252,6 +1274,8 @@
       step: 'listen',
       firstRating: null,
       relistenRating: null,
+      listenPlayed: false,
+      relistenPlayedClean: false,
       usedHint: false,
       cardAddedId: '',
       cardAddedTarget: '',
@@ -1318,6 +1342,8 @@
     gs.step = 'listen';
     gs.firstRating = null;
     gs.relistenRating = null;
+    gs.listenPlayed = false;
+    gs.relistenPlayedClean = false;
     gs.usedHint = false;
     gs.cardAddedId = '';
     gs.cardAddedTarget = '';
@@ -1446,7 +1472,24 @@
       }
       if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
     };
-    a.play().catch(() => {
+    a.play().then(() => {
+      // 仅当浏览器确认实际起播成功时，才解锁对应步骤的自评/撤提示听懂判定
+      const curGs = st.v02Prefs.guidedSession;
+      if (curGs && curGs.materialId === ex.materialId) {
+        let changed = false;
+        if (curGs.step === 'listen' && !curGs.listenPlayed) {
+          curGs.listenPlayed = true;
+          changed = true;
+        } else if (curGs.step === 'relisten' && !st.guidedPeekOpen && !curGs.relistenPlayedClean) {
+          curGs.relistenPlayedClean = true;
+          changed = true;
+        }
+        if (changed) {
+          persistGuidedSession();
+          if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
+        }
+      }
+    }).catch(() => {
       st.guidedPlaying = false;
       if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
       toast('音频播放被浏览器拦截，请再点击一次');
@@ -1713,7 +1756,7 @@
 
     el.guidedCard.textContent = '';
 
-    // ===== 步骤 5：本轮小结（如实区分练过、即时重新听懂、FSRS 盲听回忆、加入复习） =====
+    // ===== 步骤 5：本组本轮小结（主区严格限定当前组，下方另行呈现今日跨组累计） =====
     if (gs.step === 'summary') {
       const dp = ensureTodayDailyProgress();
       const fsrsToday = StudyCore.countTodayEffectiveReviews(st.studyState.reviewLogs, new Date());
@@ -1722,64 +1765,37 @@
         batchSize: StudyCore.DEFAULT_BATCH_SIZE,
       });
 
-      const head = document.createElement('div');
-      head.className = 'guided-step-row';
-      const kicker = document.createElement('span');
-      kicker.className = 'home-origin-label';
-      kicker.textContent = '本轮练习小结';
-      const subTag = document.createElement('span');
-      subTag.className = 'home-index-label';
-      subTag.textContent = setObj.shortTitle;
-      head.append(kicker, subTag);
-
-      const lead = document.createElement('p');
-      lead.className = 'guided-lead-copy';
-      lead.textContent = '下面分开记录你刚才即时听懂的变化，以及隔日独立回忆的进度。';
-
-      const grid = document.createElement('div');
-      grid.className = 'guided-summary-stats';
-      [
-        { label: '今日练过', val: `${dp.practicedIds.length} 句` },
-        { label: '刚才撤提示后听懂', val: `${dp.breakthroughIds.length} 句` },
-        { label: '今日盲听回忆', val: `${fsrsToday} 次` },
-        { label: '今日加入复习', val: `${dp.addedCardIds.length} 张` },
-      ].forEach((m) => {
-        const cell = document.createElement('div');
-        cell.className = 'guided-stat-cell';
-        const l = document.createElement('span');
-        l.className = 'guided-stat-label';
-        l.textContent = m.label;
-        const v = document.createElement('strong');
-        v.className = 'guided-stat-value';
-        v.textContent = m.val;
-        cell.append(l, v);
-        grid.appendChild(cell);
-      });
-
-      const note = document.createElement('p');
-      note.className = 'guided-sub-copy';
-      note.textContent = '即时听懂只说明“刚才听出来了”，隔天还能不能独立想起来，交给盲听复习检查。';
-
-      const replayTitle = document.createElement('div');
-      replayTitle.className = 'study-section-label';
-      replayTitle.textContent = '本组 3 句快速回听';
-
-      const replayList = document.createElement('div');
-      replayList.className = 'guided-replay-list';
       const activeCardList = (st.studyState.cards || []).filter((c) => !c.archived);
       const activeCardIdSet = new Set(activeCardList.map((c) => c.cardId));
       const activeCardJpSet = new Set(activeCardList.map((c) => c.sentenceJp).filter(Boolean));
+
+      let roundPracticed = 0;
+      let roundBreakthrough = 0;
+      let roundAssisted = 0;
+      let roundAdded = 0;
+
+      const replayList = document.createElement('div');
+      replayList.className = 'guided-replay-list';
       setObj.materialIds.forEach((matId, idx) => {
         const itemEx = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.materialId === matId);
         if (!itemEx) return;
         const rec = gs.results && gs.results[matId];
         const cardAddedHere = !!(rec && rec.cardAddedId && activeCardIdSet.has(rec.cardAddedId));
-        const hasCardForItem = cardAddedHere || (!!rec && rec.relistenRating === 'still_fuzzy' && activeCardJpSet.has(itemEx.jp));
+        const hasCardForItem = cardAddedHere || (!!rec && (rec.relistenRating === 'still_fuzzy' || rec.relistenRating === 'with_hint') && activeCardJpSet.has(itemEx.jp));
+
+        if (rec && !rec.skipped) roundPracticed += 1;
+        if (rec && rec.breakthrough) roundBreakthrough += 1;
+        if (rec && (rec.assisted || rec.relistenRating === 'with_hint')) roundAssisted += 1;
+        if (hasCardForItem) roundAdded += 1;
+
         let statusText = '本轮未练';
         if (hasCardForItem) {
-          statusText = rec && rec.breakthrough ? '听懂并已加入复习' : '已加入复习';
+          if (rec && rec.breakthrough) statusText = '听懂并已加入复习';
+          else if (rec && (rec.assisted || rec.relistenRating === 'with_hint')) statusText = '借助提示并已加入复习';
+          else statusText = '已加入复习';
         } else if (rec) {
           if (rec.breakthrough) statusText = '撤提示后听懂';
+          else if (rec.assisted || rec.relistenRating === 'with_hint') statusText = '借助提示理解';
           else if (rec.firstRating === 'understood') statusText = '本来就听懂';
           else if (rec.relistenRating === 'still_fuzzy') statusText = '暂先放下';
           else if (rec.skipped) statusText = '已跳过';
@@ -1806,6 +1822,58 @@
         row.append(copy, playBtn);
         replayList.appendChild(row);
       });
+
+      const head = document.createElement('div');
+      head.className = 'guided-step-row';
+      const kicker = document.createElement('span');
+      kicker.className = 'home-origin-label';
+      kicker.textContent = '本组本轮小结';
+      const subTag = document.createElement('span');
+      subTag.className = 'home-index-label';
+      subTag.textContent = setObj.shortTitle;
+      head.append(kicker, subTag);
+
+      const lead = document.createElement('p');
+      lead.className = 'guided-lead-copy';
+      lead.textContent = '下面先看当前这一组的本轮练习结果；撤提示独立听懂与借助提示理解已分开记录。';
+
+      const grid = document.createElement('div');
+      grid.className = 'guided-summary-stats';
+      [
+        { label: '本组已练', val: `${roundPracticed} / ${total} 句` },
+        { label: '本组撤提示听懂', val: `${roundBreakthrough} 句` },
+        { label: '本组借助提示理解', val: `${roundAssisted} 句` },
+        { label: '本组加入复习', val: `${roundAdded} 张` },
+      ].forEach((m) => {
+        const cell = document.createElement('div');
+        cell.className = 'guided-stat-cell';
+        const l = document.createElement('span');
+        l.className = 'guided-stat-label';
+        l.textContent = m.label;
+        const v = document.createElement('strong');
+        v.className = 'guided-stat-value';
+        v.textContent = m.val;
+        cell.append(l, v);
+        grid.appendChild(cell);
+      });
+
+      const replayTitle = document.createElement('div');
+      replayTitle.className = 'study-section-label';
+      replayTitle.textContent = `本组 ${total} 句快速回听`;
+
+      // 今日跨组累计单独收在下方轻条，与本组本轮彻底区分
+      const dailyStrip = document.createElement('div');
+      dailyStrip.className = 'guided-daily-strip';
+      const dailyTitle = document.createElement('strong');
+      dailyTitle.textContent = '今日累计（跨组汇总）：';
+      const dailyText = document.createTextNode(
+        `练过 ${dp.practicedIds.length} 句 / 撤提示听懂 ${dp.breakthroughIds.length} 句 / 借助提示 ${(dp.assistedIds || []).length} 句 / 盲听回忆 ${fsrsToday} 次 / 加入复习 ${dp.addedCardIds.length} 张`
+      );
+      dailyStrip.append(dailyTitle, dailyText);
+
+      const note = document.createElement('p');
+      note.className = 'guided-sub-copy';
+      note.textContent = '即时听懂只反映刚学完时的听辨变化，隔天能否独立想起仍交给盲听复习检验。';
 
       const primaryRow = document.createElement('div');
       primaryRow.className = 'guided-actions-primary';
@@ -1849,7 +1917,7 @@
       homeBtn.addEventListener('click', exitGuidedToHome);
       secRow.append(freeBtn, homeBtn);
 
-      el.guidedCard.append(head, lead, grid, note, replayTitle, replayList, primaryRow, secRow);
+      el.guidedCard.append(head, lead, grid, replayTitle, replayList, dailyStrip, note, primaryRow, secRow);
       return;
     }
 
@@ -1913,9 +1981,12 @@
 
       const qBlock = document.createElement('div');
       qBlock.className = 'guided-question-block';
+      const hasListened = !!gs.listenPlayed;
       const qTitle = document.createElement('p');
       qTitle.className = 'guided-question-title';
-      qTitle.textContent = '这句原声，你刚才听懂了吗？';
+      qTitle.textContent = hasListened
+        ? '这句原声，你刚才听懂了吗？'
+        : '请先点上方「播放原声」听一遍，播放后解锁下方自评';
 
       const rateGrid = document.createElement('div');
       rateGrid.className = 'guided-rating-grid';
@@ -1928,11 +1999,16 @@
         b.type = 'button';
         b.className = 'guided-rate-btn';
         b.dataset.guidedFirstRate = opt.key;
+        b.disabled = !hasListened;
         b.appendChild(document.createTextNode(opt.label));
         const sp = document.createElement('span');
-        sp.textContent = opt.sub;
+        sp.textContent = hasListened ? opt.sub : '先听原声';
         b.appendChild(sp);
         b.addEventListener('click', () => {
+          if (!gs.listenPlayed) {
+            toast('请先播放一遍原声后再自评');
+            return;
+          }
           stopLocalPlayer();
           st.guidedPlaying = false;
           gs.firstRating = opt.key;
@@ -2103,6 +2179,7 @@
           stopLocalPlayer();
           st.guidedPlaying = false;
           st.guidedPeekOpen = false;
+          gs.relistenPlayedClean = false;
           gs.step = 'relisten';
           persistGuidedSession();
           renderGuidedStage();
@@ -2131,6 +2208,7 @@
           stopLocalPlayer();
           st.guidedPlaying = false;
           st.guidedPeekOpen = false;
+          gs.relistenPlayedClean = false;
           gs.step = 'relisten';
           persistGuidedSession();
           renderGuidedStage();
@@ -2222,13 +2300,16 @@
       const peekRow = document.createElement('div');
       peekRow.className = 'guided-peek-row';
       const peekBtn = document.createElement('button');
+      peekBtn.id = 'btn-guided-peek';
       peekBtn.type = 'button';
       peekBtn.className = 'home-link-btn';
       peekBtn.textContent = st.guidedPeekOpen ? '重新遮住原文' : '实在没听清？偷看一眼';
       peekBtn.addEventListener('click', () => {
         st.guidedPeekOpen = !st.guidedPeekOpen;
         if (st.guidedPeekOpen) {
+          // 一旦偷看，必须重新遮住并独立再播一遍原声，才允许记为「撤提示后听懂」
           gs.usedHint = true;
+          gs.relistenPlayedClean = false;
           persistGuidedSession();
         }
         renderGuidedStage();
@@ -2251,24 +2332,42 @@
         el.guidedCard.appendChild(peekBox);
       }
 
+      const canClaimBlindGotIt = !st.guidedPeekOpen && !!gs.relistenPlayedClean;
+      const showAssistedOption = !!(st.guidedPeekOpen || gs.usedHint);
+
       const qBlock = document.createElement('div');
       qBlock.className = 'guided-question-block';
       const qTitle = document.createElement('p');
       qTitle.className = 'guided-question-title';
-      qTitle.textContent = '刚才没听清的地方，现在听出来了吗？';
+      if (st.guidedPeekOpen) {
+        qTitle.textContent = '原文当前可见：请先「重新遮住原文」并独立再听一遍才能记为撤提示听懂，也可直接选「借助提示懂了」';
+      } else if (!gs.relistenPlayedClean) {
+        qTitle.textContent = gs.usedHint
+          ? '原文已重新遮住，请独立再播一遍原声，确认耳朵抓住了再选「现在听懂了」'
+          : '请先点上方「再听一遍原声」遮字独立听一遍，播放后解锁「现在听懂了」';
+      } else {
+        qTitle.textContent = '刚才没听清的地方，现在撤掉提示能听出来了吗？';
+      }
 
       const rateGrid = document.createElement('div');
-      rateGrid.className = 'guided-rating-grid cols-2';
+      rateGrid.className = showAssistedOption ? 'guided-rating-grid' : 'guided-rating-grid cols-2';
 
       const gotBtn = document.createElement('button');
       gotBtn.type = 'button';
-      gotBtn.className = 'guided-rate-btn is-primary-choice';
+      gotBtn.className = 'guided-rate-btn' + (canClaimBlindGotIt ? ' is-primary-choice' : '');
       gotBtn.dataset.guidedRelistenRate = 'got_it';
+      gotBtn.disabled = !canClaimBlindGotIt;
       gotBtn.appendChild(document.createTextNode('现在听懂了'));
       const gotSub = document.createElement('span');
-      gotSub.textContent = '撤掉提示也能听清';
+      gotSub.textContent = canClaimBlindGotIt
+        ? '撤掉提示已能听清'
+        : (st.guidedPeekOpen ? '需先遮住并再听一遍' : '先独立播放原声');
       gotBtn.appendChild(gotSub);
       gotBtn.addEventListener('click', () => {
+        if (st.guidedPeekOpen || !gs.relistenPlayedClean) {
+          toast('请先遮住原文并独立播放一遍原声，再确认撤提示听懂');
+          return;
+        }
         stopLocalPlayer();
         st.guidedPlaying = false;
         st.guidedPeekOpen = false;
@@ -2280,10 +2379,41 @@
           firstRating: gs.firstRating,
           relistenRating: 'got_it',
           breakthrough: isBreakthrough,
+          assisted: false,
         });
         persistGuidedSession();
         renderGuidedStage();
       });
+
+      rateGrid.appendChild(gotBtn);
+
+      if (showAssistedOption) {
+        const assistBtn = document.createElement('button');
+        assistBtn.type = 'button';
+        assistBtn.className = 'guided-rate-btn';
+        assistBtn.dataset.guidedRelistenRate = 'with_hint';
+        assistBtn.appendChild(document.createTextNode('借助提示懂了'));
+        const assistSub = document.createElement('span');
+        assistSub.textContent = '对照原文看懂（单独记录）';
+        assistBtn.appendChild(assistSub);
+        assistBtn.addEventListener('click', () => {
+          stopLocalPlayer();
+          st.guidedPlaying = false;
+          st.guidedPeekOpen = false;
+          gs.relistenRating = 'with_hint';
+          gs.step = 'decide';
+          recordDailyAssisted(ex.materialId);
+          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+            firstRating: gs.firstRating,
+            relistenRating: 'with_hint',
+            breakthrough: false,
+            assisted: true,
+          });
+          persistGuidedSession();
+          renderGuidedStage();
+        });
+        rateGrid.appendChild(assistBtn);
+      }
 
       const fuzzyBtn = document.createElement('button');
       fuzzyBtn.type = 'button';
@@ -2303,12 +2433,13 @@
           firstRating: gs.firstRating,
           relistenRating: 'still_fuzzy',
           breakthrough: false,
+          assisted: false,
         });
         persistGuidedSession();
         renderGuidedStage();
       });
 
-      rateGrid.append(gotBtn, fuzzyBtn);
+      rateGrid.appendChild(fuzzyBtn);
       qBlock.append(qTitle, rateGrid);
 
       const secRow = document.createElement('div');
@@ -2341,7 +2472,10 @@
     subline.className = 'guided-sub-copy';
     if (gs.relistenRating === 'got_it' && gs.firstRating !== 'understood') {
       headline.textContent = '这句已经听出来了';
-      subline.textContent = '刚才还没完全听清，撤掉提示后再听能抓住了。这部分只计入今日即时听懂，不改动盲听复习间隔。';
+      subline.textContent = '刚才还没完全听清，撤掉提示后独立再听已经抓住了。这部分只计入撤提示听懂，不改动盲听复习间隔。';
+    } else if (gs.relistenRating === 'with_hint') {
+      headline.textContent = '借助提示已经看懂了';
+      subline.textContent = '这句是对照原文理解的，已单独记为「借助提示理解」，不计入撤提示听懂；可以收进盲听复习，或点下方重新遮住再听一次。';
     } else if (gs.firstRating === 'understood') {
       headline.textContent = '意思已经对上了';
       subline.textContent = '这句你本来就能听懂，可以直接去下一句，或者去跟读打磨语调。';
@@ -2463,6 +2597,22 @@
 
     const secRow = document.createElement('div');
     secRow.className = 'guided-actions-secondary';
+    if (gs.relistenRating === 'with_hint' || gs.relistenRating === 'still_fuzzy') {
+      const retryBlindBtn = document.createElement('button');
+      retryBlindBtn.type = 'button';
+      retryBlindBtn.className = 'home-link-btn';
+      retryBlindBtn.textContent = '重新遮住再听一次';
+      retryBlindBtn.addEventListener('click', () => {
+        stopLocalPlayer();
+        st.guidedPlaying = false;
+        st.guidedPeekOpen = false;
+        gs.relistenPlayedClean = false;
+        gs.step = 'relisten';
+        persistGuidedSession();
+        renderGuidedStage();
+      });
+      secRow.appendChild(retryBlindBtn);
+    }
     const doneBtn = document.createElement('button');
     doneBtn.type = 'button';
     doneBtn.className = 'home-link-btn';
