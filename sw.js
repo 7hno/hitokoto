@@ -1,7 +1,7 @@
 /**
- * 语调叠影精听复读工坊：Service Worker 离线缓存（联网优先刷新，断网秒回缓存）
+ * ひとこと（Hitokoto）：Service Worker 离线缓存（联网优先刷新，断网秒回缓存）
  */
-const CACHE_NAME = 'shadow-pitch-lab-v12';
+const CACHE_NAME = 'shadow-pitch-lab-v14';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const CORE_ASSETS = [
   './js/demo-synth.js',
   './js/canvas-view.js',
   './js/qr.js',
+  './js/curated-sentences.js',
   './js/jp-core.js',
   './js/audio-session.js',
   './js/audio-store.js',
@@ -22,6 +23,22 @@ const CORE_ASSETS = [
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './packs/tatoeba/pack.json',
+  './packs/tatoeba/audio/3845893.mp3',
+  './packs/tatoeba/audio/3549611.mp3',
+  './packs/tatoeba/audio/3623504.mp3',
+  './packs/tatoeba/audio/3978901.mp3',
+  './packs/tatoeba/audio/3565442.mp3',
+  './packs/tatoeba/audio/886077.mp3',
+  './packs/tatoeba/audio/1656230.mp3',
+  './packs/tatoeba/audio/4517157.mp3',
+  './packs/tatoeba/audio/3699925.mp3',
+  './packs/tatoeba/audio/3562101.mp3',
+  './packs/tatoeba/audio/3169535.mp3',
+  './packs/tatoeba/audio/3169741.mp3',
+  './packs/tatoeba/audio/3714591.mp3',
+  './packs/tatoeba/audio/3523976.mp3',
+  './packs/tatoeba/audio/2960834.mp3',
 ];
 
 self.addEventListener('install', (event) => {

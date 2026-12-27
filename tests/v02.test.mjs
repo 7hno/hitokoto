@@ -396,4 +396,36 @@ await test('7. [A08 / A09 / A10 / A11] 收藏与建卡分离、首页五状态�
   StudyStore._setFaultMode(null);
 });
 
-console.log(`=== 完成：${passed}/7 组 v0.2 核心验收测试通过 ===`);
+await test('8. [A07 真人原声包完整性与署名校验] 15 条 Tatoeba 真人音频存在非空、许可署名完整、注音词块精确拼回原句', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { fileURLToPath } = require('node:url');
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+  const all = JP.CURATED_V02_EXAMPLES;
+  const humans = all.filter((e) => e.audioType === 'real_human');
+  const synths = all.filter((e) => e.audioType === 'synthetic_temp');
+  assert.equal(humans.length, 15, `期望 15 条真人原声，实测 ${humans.length}`);
+  assert.ok(synths.length >= 2);
+
+  for (const ex of all) {
+    assert.equal(ex.kanaStatus, 'verified');
+    assert.ok(Array.isArray(ex.rubyPhrases) && ex.rubyPhrases.length > 0);
+    // 严格校验 rubyPhrases 拼回的文本与原句完全一致（零漏字错字）
+    const rebuilt = ex.rubyPhrases.map((p) => p.map((seg) => seg.b || seg.t || '').join('')).join('');
+    assert.equal(rebuilt, ex.jp, `rubyPhrases 拼回与原句不一致: ${rebuilt} !== ${ex.jp}`);
+    assert.ok(Array.isArray(ex.chunks) && ex.chunks.length > 0);
+    for (const ck of ex.chunks) {
+      assert.ok(ck.prompt && !ck.prompt.includes(ex.jp), `复习提问不应泄露完整原句: ${ck.prompt}`);
+    }
+    if (ex.audioType === 'real_human') {
+      assert.ok(ex.speaker && ex.license === 'CC BY-NC 4.0');
+      assert.ok(String(ex.sourceUrl || '').startsWith('https://tatoeba.org/'));
+      const absMp3 = path.join(rootDir, ex.audioUrl.replace(/^\.\//, ''));
+      assert.ok(fs.existsSync(absMp3), `缺失音频文件: ${absMp3}`);
+      assert.ok(fs.statSync(absMp3).size > 4000, `音频文件过小异常: ${absMp3}`);
+    }
+  }
+});
+
+console.log(`=== 完成：${passed}/8 组 v0.2 核心验收测试通过 ===`);

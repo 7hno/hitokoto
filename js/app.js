@@ -271,13 +271,13 @@
     if (!el.audioOriginBadge) return;
     el.audioOriginBadge.classList.remove('is-human', 'is-synth');
     if (state.audioType === 'real_human') {
-      el.audioOriginBadge.textContent = '真人示例';
+      el.audioOriginBadge.textContent = '真人原声';
       el.audioOriginBadge.classList.add('is-human');
     } else if (state.audioType === 'user_import') {
       el.audioOriginBadge.textContent = '本地导入原声';
       el.audioOriginBadge.classList.add('is-human');
     } else {
-      el.audioOriginBadge.textContent = '临时合成示范';
+      el.audioOriginBadge.textContent = '合成示例';
       el.audioOriginBadge.classList.add('is-synth');
     }
   }
@@ -772,7 +772,7 @@
       renderStageExampleUI();
       resegmentAudio(true);
       if (window.ShadowJpBridge && window.ShadowJpBridge.openView) {
-        window.ShadowJpBridge.openView('listen');
+        window.ShadowJpBridge.openView('lab');
       }
       showToast(`已自动切分出 ${state.segments.length} 个精听句子`);
     } catch (_) {

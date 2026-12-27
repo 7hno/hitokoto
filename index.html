@@ -18,6 +18,7 @@
   <script defer src="js/demo-synth.js"></script>
   <script defer src="js/canvas-view.js"></script>
   <script defer src="js/qr.js"></script>
+  <script defer src="js/curated-sentences.js"></script>
   <script defer src="js/jp-core.js"></script>
   <script defer src="js/audio-session.js"></script>
   <script defer src="js/audio-store.js"></script>
@@ -106,71 +107,149 @@
       </div>
     </header>
 
-    <!-- ==================== 视图 1：首页（下一步行动） ==================== -->
+    <!-- ==================== 视图 1：首页（极简三态阅读与盲听入口） ==================== -->
     <section id="view-home" class="page-view home-view" aria-label="首页">
       <div id="home-env-notices" class="env-notices" hidden></div>
 
-      <section class="v02-hero-card">
-        <div class="v02-hero-top">
-          <span id="home-mode-tag" class="source-pill">准备开始</span>
-          <span id="home-algo-note" class="mono-tag">FSRS 90%</span>
-        </div>
-        <h1 id="home-hero-title" class="v02-hero-title">先听懂第一句，再决定要记什么</h1>
-        <p id="home-hero-desc" class="v02-hero-desc">无需导入文件或开麦，约 3 分钟先听懂一个词，再听清整句。</p>
-        <div class="v02-hero-actions">
-          <button id="btn-home-primary" type="button" class="pill-btn is-coral v02-primary-btn">听第一句示例</button>
-          <button id="btn-home-resume" type="button" class="pill-btn" hidden>继续上次精听</button>
-          <button id="btn-home-import" type="button" class="pill-btn">导入自己的素材</button>
-          <button id="btn-home-examples" type="button" class="pill-btn">浏览精选示例</button>
-        </div>
-      </section>
-
-      <!-- 双起点轻量辅助预设（仅改变默认提示，不清空进度） -->
-      <section class="v02-panel">
-        <div class="v02-panel-head">
-          <h2>辅助预设</h2>
-          <span class="v02-sub-hint">只改变默认提示方式，随时切换不清空进度</span>
-        </div>
-        <div id="preset-selector" class="preset-grid" role="group" aria-label="学习起点预设">
-          <button type="button" class="preset-card" data-preset="beginner">
-            <strong class="preset-title">从第一句开始</strong>
-            <span class="preset-desc">先展示分段词块与经核对假名，点词单独重听，中文与罗马音按需展开</span>
-          </button>
-          <button type="button" class="preset-card" data-preset="experienced">
-            <strong class="preset-title">从素材盲听开始</strong>
-            <span class="preset-desc">默认隐藏原文先盲听，按需揭示局部假名、对比解释并抽点加入复习</span>
+      <article id="home-canvas" class="home-canvas">
+        <div class="home-kicker-row">
+          <div class="home-kicker-left">
+            <span id="home-context-tag" class="home-origin-label">真人原声</span>
+            <span id="home-context-index" class="home-index-label">1 / 15</span>
+            <a id="home-source-link" class="home-source-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Tatoeba 来源</a>
+          </div>
+          <button id="btn-home-assist-toggle" type="button" class="home-assist-btn" aria-expanded="false" aria-controls="home-assist-drawer">
+            <span id="home-assist-label">阅读辅助</span>
           </button>
         </div>
-      </section>
 
-      <!-- 今日真实状态摘要（无排行榜与连续打卡） -->
-      <section class="v02-stats-row" aria-label="当前练习状态">
-        <div class="v02-stat-box">
-          <span class="v02-stat-label">当前到期</span>
-          <strong id="home-stat-due" class="v02-stat-num">0</strong>
+        <!-- 折叠收拢的阅读辅助面板（记住上次选择，不占首屏） -->
+        <div id="home-assist-drawer" class="home-assist-drawer" hidden>
+          <div id="preset-selector" class="home-assist-seg" role="group" aria-label="阅读辅助方式">
+            <button type="button" class="home-assist-opt" data-preset="beginner">注音与词解</button>
+            <button type="button" class="home-assist-opt" data-preset="experienced">先盲听</button>
+          </div>
+          <span class="home-assist-note">仅调整默认提示，切换不清空进度</span>
         </div>
-        <div class="v02-stat-box">
-          <span class="v02-stat-label">今日首次学习</span>
-          <strong id="home-stat-new" class="v02-stat-num">0 / 5</strong>
-        </div>
-        <div class="v02-stat-box">
-          <span class="v02-stat-label">已收藏原声</span>
-          <strong id="home-stat-clips" class="v02-stat-num">0</strong>
-        </div>
-      </section>
 
-      <!-- 精选示例速览（诚实标明当前音频状态） -->
-      <section class="v02-panel">
-        <div class="v02-panel-head">
-          <h2>精选示例句</h2>
-          <span class="v02-sub-hint">当前为内置临时合成示范，待替换为经许可真人录音</span>
+        <!-- 主角正文区（首次示例 / 有到期盲听 / 继续上次原句 三态共用） -->
+        <div id="home-reading-body" class="home-reading-body">
+          <div id="home-ja-wrap" class="home-ja-wrap">
+            <div id="home-ja-sentence" class="home-ja-sentence" lang="ja"></div>
+            <button id="btn-home-reveal-ja" type="button" class="home-blind-veil" hidden>先听一遍，轻点显示原文</button>
+          </div>
+
+          <div id="home-due-wrap" class="home-due-wrap" hidden>
+            <h1 id="home-due-title" class="home-due-title">今日盲听，先练 3 句</h1>
+            <p id="home-due-sub" class="home-due-sub"></p>
+          </div>
+
+          <!-- 译文与词解按需展开，不挤占首屏 -->
+          <div id="home-details-area" class="home-details-area">
+            <button id="btn-home-toggle-details" type="button" class="home-text-toggle" aria-expanded="false">展开译文与词解</button>
+            <div id="home-details-panel" class="home-details-panel" hidden>
+              <p id="home-zh-text" class="home-zh-text"></p>
+              <div id="home-chunks-explain" class="home-chunks-explain"></div>
+            </div>
+          </div>
         </div>
-        <div id="home-example-list" class="v02-example-list"></div>
+
+        <!-- 大间距分离的克制操作区（所有触控目标 >= 44px） -->
+        <div class="home-actions-block">
+          <div class="home-primary-row">
+            <button id="btn-home-primary" type="button" class="home-primary-btn">
+              <span id="home-primary-icon" class="home-primary-icon" aria-hidden="true"></span>
+              <span id="home-primary-label">播放这句</span>
+            </button>
+            <button id="btn-home-go-listen" type="button" class="home-outline-btn">进入精听</button>
+          </div>
+
+          <div class="home-secondary-row">
+            <button id="btn-home-next-example" type="button" class="home-link-btn">换一句</button>
+            <button id="btn-home-resume" type="button" class="home-link-btn" hidden>继续上次精听</button>
+            <button id="btn-home-import" type="button" class="home-link-btn">导入素材</button>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- ==================== 视图 2：精听句集学习页（专注听懂、拆词与入复习） ==================== -->
+    <section id="view-study" class="page-view study-view" aria-label="精听句集" hidden>
+      <div class="study-filter-bar">
+        <div id="study-level-tabs" class="study-level-tabs" role="tablist" aria-label="句集梯度筛选">
+          <button type="button" class="study-level-pill is-active" data-level="all">全部</button>
+          <button type="button" class="study-level-pill" data-level="beginner">入门 (5)</button>
+          <button type="button" class="study-level-pill" data-level="intermediate">进阶 (5)</button>
+          <button type="button" class="study-level-pill" data-level="advanced">口语结构 (5)</button>
+          <button type="button" class="study-level-pill" data-level="supplement">补充 (2)</button>
+        </div>
+        <button id="btn-study-open-lab" type="button" class="home-assist-btn">语调跟读与切句</button>
+      </div>
+
+      <!-- 顶部单句进度与快切条 -->
+      <div class="study-nav-row">
+        <button id="btn-study-prev" type="button" class="home-link-btn">上一句</button>
+        <span id="study-pos-label" class="home-index-label">1 / 17</span>
+        <button id="btn-study-next" type="button" class="home-link-btn">下一句</button>
+      </div>
+
+      <!-- 主阅读与词块拆解区（延续西窗烛式大留白风格） -->
+      <article class="study-canvas">
+        <div class="home-kicker-row">
+          <div class="home-kicker-left">
+            <span id="study-origin-tag" class="home-origin-label">真人原声</span>
+            <span id="study-intent-tag" class="home-index-label"></span>
+            <a id="study-source-link" class="home-source-link" href="#" target="_blank" rel="noopener noreferrer" hidden>原句来源</a>
+          </div>
+          <button id="btn-study-toggle-blind" type="button" class="home-assist-btn">盲听遮罩</button>
+        </div>
+
+        <div class="study-reading-body">
+          <div id="study-ja-sentence" class="home-ja-sentence" lang="ja"></div>
+          <button id="btn-study-reveal-ja" type="button" class="home-blind-veil" hidden>先听原声，轻点显示原文</button>
+
+          <p id="study-zh-text" class="home-zh-text"></p>
+        </div>
+
+        <!-- 清爽播控行（1.0x / 0.75x / 单句循环） -->
+        <div class="study-audio-bar">
+          <button id="btn-study-play" type="button" class="home-primary-btn">
+            <span id="study-play-icon" class="home-primary-icon" aria-hidden="true"></span>
+            <span id="study-play-label">播放原声</span>
+          </button>
+          <button id="btn-study-slow" type="button" class="home-outline-btn">0.75× 慢播</button>
+          <button id="btn-study-loop" type="button" class="home-outline-btn">循环：关</button>
+        </div>
+
+        <!-- 本句重点词块与一键加入复习 -->
+        <div class="study-chunks-section">
+          <div class="study-section-label">重点词块与易混对比</div>
+          <div id="study-chunks-list" class="study-chunks-list"></div>
+          <p id="study-tip-text" class="study-tip-text"></p>
+        </div>
+
+        <!-- 收藏、自定义选点建卡、进入语调实验室 -->
+        <div class="study-footer-actions">
+          <button id="btn-study-bookmark" type="button" class="home-outline-btn">收藏此句</button>
+          <button id="btn-study-enroll" type="button" class="home-outline-btn">自由选点建卡</button>
+          <button id="btn-study-send-lab" type="button" class="home-link-btn">去语调实验室跟读对比</button>
+          <button id="btn-study-import-media" type="button" class="home-link-btn">导入自有音视频</button>
+        </div>
+      </article>
+
+      <!-- 句集目录速览（一划一选直跳） -->
+      <section class="study-catalog-wrap" aria-label="本组句集目录">
+        <div class="study-section-label">本组全部句子（点选切换）</div>
+        <div id="study-catalog-list" class="study-catalog-list"></div>
       </section>
     </section>
 
-    <!-- ==================== 视图 2：精听舞台（素材、拆解与跟读） ==================== -->
+    <!-- ==================== 二级工作台：语调跟读与音视频切句实验室（按需进入） ==================== -->
     <main id="theater-stage" class="theater-stage" hidden>
+      <div class="lab-return-bar">
+        <button id="btn-lab-back-study" type="button" class="home-assist-btn">返回精听句集</button>
+        <span class="lab-return-hint">语调跟读与音视频切句实验室（二级工具）</span>
+      </div>
       <!-- 1. 当前句台词、来源状态、双预设词块与收藏/建卡分流 -->
       <section class="lyric-hero">
         <div class="lyric-meta-row">
@@ -365,8 +444,8 @@
 
         <section class="pack-section">
           <div class="pack-section-head">
-            <h3>v0.2 精选示例（双起点共用）</h3>
-            <span class="pack-sub-note">标明音频类型与来源许可</span>
+            <h3>精选有声句集（15 条 Tatoeba 真人原声 + 2 条补充合成）</h3>
+            <span class="pack-sub-note">真人示例与录音来自 Tatoeba（https://tatoeba.org），录音者 yomi / Mizu，许可 CC BY-NC 4.0（非商业，须署名）</span>
           </div>
           <div id="library-curated-list" class="v02-example-list"></div>
         </section>
@@ -439,6 +518,10 @@
           <button type="button" class="seg-tab is-active" data-tool-sub="pitch">声调查阅</button>
           <button type="button" class="seg-tab" data-tool-sub="verb">动词活用</button>
           <button type="button" class="seg-tab" data-tool-sub="kana">五十音图</button>
+        </div>
+        <div class="tools-lab-banner">
+          <span>需要对比语调曲线、或导入本地音视频与字幕切句时，可随时进入二级实验室：</span>
+          <button id="btn-tools-open-lab" type="button" class="pill-btn">打开语调跟读与切句实验室</button>
         </div>
 
         <!-- 查阅 1：拍调折线图（P0-3：未知声调显示待确认，不画标准折线） -->
