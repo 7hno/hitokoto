@@ -128,6 +128,10 @@
   let activeAudioUrl = null;
   let activeKanaAudioSrc = '';
   let kanaPlaySeq = 0;
+  let kanaFeedbackSeq = 0;
+  let speakWatchdogTimer = null;
+  let speakDelayTimer = null;
+  let speakSeqId = 0;
   let guidedPlaySeq = 0;
   let guidedPeekSeq = 0;
   const exampleBlobCache = new Map();
@@ -404,12 +408,35 @@
     }
   }
 
+  function isKanaViewActive() {
+    return st.mainView === 'library' && st.libSubTab === 'tools' && st.toolSubTab === 'kana';
+  }
+
+  function cancelActiveSpeech() {
+    speakSeqId += 1;
+    clearTimeout(speakWatchdogTimer);
+    clearTimeout(speakDelayTimer);
+    try {
+      if (window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (_) {}
+  }
+
+  function clearKanaFallbackState(stopSpeech) {
+    kanaFeedbackSeq += 1;
+    if (stopSpeech) {
+      cancelActiveSpeech();
+    }
+    updateKanaFallbackFeedback('', 'idle');
+  }
+
   function updateKanaFallbackFeedback(hira, mode, customMsg) {
     st.kanaSpeakingHira = mode === 'playing' ? String(hira || '') : '';
     if (mode === 'playing') {
       st.kanaFallbackStatus = `正在用系统朗读「${hira}」…`;
-    } else if (mode === 'error') {
-      st.kanaFallbackStatus = customMsg || '暂时无法播放此读音，仍可查看假名组合';
+    } else if (mode === 'unavailable') {
+      st.kanaFallbackStatus = customMsg || '当前设备暂无法播报此读音，仍可查看假名组合';
     } else {
       st.kanaFallbackStatus = '';
     }
@@ -426,15 +453,17 @@
       if (statusNode) {
         statusNode.textContent = st.kanaFallbackStatus;
         statusNode.hidden = !st.kanaFallbackStatus;
-        statusNode.classList.toggle('is-error', mode === 'error');
+        statusNode.classList.toggle('is-unavailable', mode === 'unavailable');
       }
     }
   }
 
   function speakKanaWithFeedback(hira) {
     if (!hira) return;
+    const fbSeq = ++kanaFeedbackSeq;
     speakJp(hira, 0.85, {
       onStateChange: (state) => {
+        if (fbSeq !== kanaFeedbackSeq || !isKanaViewActive()) return;
         if (state === 'playing') {
           updateKanaFallbackFeedback(hira, 'playing');
         } else if (st.kanaSpeakingHira === hira) {
@@ -442,16 +471,16 @@
         }
       },
       onUnavailable: () => {
-        const msg = '暂时无法播放此读音，仍可查看假名组合';
-        updateKanaFallbackFeedback(hira, 'error', msg);
-        toast(msg);
+        if (fbSeq !== kanaFeedbackSeq || !isKanaViewActive()) return;
+        // 仅保留页内温和提示，不弹重复的全局 Toast，避免跨页面残留
+        updateKanaFallbackFeedback(hira, 'unavailable', '暂时无法播放此读音，仍可查看假名组合');
       },
     });
   }
 
   /**
    * 五十音点读：优先按需播放本地真人 MP3（复用 activeAudioPlayer / stopLocalPlayer，绝不预加载 70 个到内存），
-   * 仅缺失的 23 个拗音或异常加载失败时降级走系统朗读 speakJp（带播放态与无语音提示）
+   * 仅缺失的 23 个拗音或异常加载失败时降级走系统朗读 speakJp（带页内温和播报态与无语音提示）
    */
   function playKanaAudio(cell) {
     if (!cell) return;
@@ -467,12 +496,7 @@
     }
 
     // 停掉可能仍在排队的系统 TTS，避免新旧声音重叠，同时保持真人录音零打扰
-    updateKanaFallbackFeedback('', 'idle');
-    try {
-      if (window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
-        window.speechSynthesis.cancel();
-      }
-    } catch (_) {}
+    clearKanaFallbackState(true);
 
     // 同一假名连点直接重播（currentTime 归零），响应无延迟
     if (activeAudioPlayer && activeKanaAudioSrc === resolved.url && !activeAudioUrl) {
@@ -556,10 +580,6 @@
     const ranked = getRankedJaVoices();
     st.jaVoice = ranked[0] || null;
   }
-
-  let speakWatchdogTimer = null;
-  let speakDelayTimer = null;
-  let speakSeqId = 0;
 
   function cleanDisplaySourceTitle(str) {
     return String(str || '')
@@ -1037,6 +1057,9 @@
       }
     }
     if (st.mainView !== nextView) {
+      if (isKanaViewActive()) {
+        clearKanaFallbackState(true);
+      }
       stopLocalPlayer();
       st.homePlaying = false;
       st.studyPlaying = false;
@@ -1094,6 +1117,10 @@
   }
 
   function setLibSubTab(sub) {
+    if (st.libSubTab !== sub && isKanaViewActive()) {
+      clearKanaFallbackState(true);
+      stopLocalPlayer();
+    }
     st.libSubTab = sub;
     Object.keys(el.panes).forEach((k) => {
       if (el.panes[k]) el.panes[k].hidden = k !== sub;
@@ -1105,6 +1132,10 @@
   }
 
   function setToolSubTab(sub) {
+    if (st.toolSubTab !== sub && st.toolSubTab === 'kana') {
+      clearKanaFallbackState(true);
+      stopLocalPlayer();
+    }
     st.toolSubTab = sub;
     Object.keys(el.toolPanes).forEach((k) => {
       if (el.toolPanes[k]) el.toolPanes[k].hidden = k !== sub;
@@ -6401,15 +6432,15 @@
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+          clearKanaFallbackState(true);
           stopLocalPlayer();
-          try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
         }
       });
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('pagehide', () => {
+        clearKanaFallbackState(true);
         stopLocalPlayer();
-        try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
       });
     }
 
@@ -6892,12 +6923,20 @@
   });
 
   el.kanaGroupSeg.querySelectorAll('[data-kg]').forEach((btn) => {
-    btn.addEventListener('click', () => { st.kanaGroup = btn.getAttribute('data-kg'); st.kanaQuizTarget = null; renderKanaSection(); });
+    btn.addEventListener('click', () => {
+      clearKanaFallbackState(true);
+      stopLocalPlayer();
+      st.kanaGroup = btn.getAttribute('data-kg');
+      st.kanaQuizTarget = null;
+      renderKanaSection();
+    });
   });
   el.kanaScriptSeg.querySelectorAll('[data-ks]').forEach((btn) => {
     btn.addEventListener('click', () => { st.kanaScript = btn.getAttribute('data-ks'); renderKanaSection(); });
   });
   el.btnKanaQuiz.addEventListener('click', () => {
+    clearKanaFallbackState(true);
+    stopLocalPlayer();
     st.kanaQuizMode = !st.kanaQuizMode;
     st.kanaQuizScore = 0; st.kanaQuizTotal = 0; st.kanaQuizTarget = null;
     renderKanaSection();

@@ -812,6 +812,15 @@ await test('12. [实验版 约朋友见面 3 句组、口头题配置与静态�
     assert.ok(ex.tags.scene.includes('invite_meetup'));
     assert.deepEqual(ex.tags.interest, []);
   }
+
+  // 全仓清理「省い」中日混合简写，且正确区分礼貌体「待っています -> 待ってます」与普通体「待っている -> 待ってる」
+  const curatedRaw = fs.readFileSync(path.join(root, 'js', 'curated-sentences.js'), 'utf8');
+  const studyCoreRaw = fs.readFileSync(path.join(root, 'js', 'study-core.js'), 'utf8');
+  assert.ok(!curatedRaw.includes('省い'), 'curated-sentences.js 不得残留「省い」混合简写');
+  assert.ok(!studyCoreRaw.includes('省い'), 'study-core.js 不得残留「省い」混合简写');
+  const teruSet = JP.GUIDED_SETS.find((s) => s.id === 'guided_teru_3');
+  const teruBridge = teruSet.stepBridges.tatoeba_1656230;
+  assert.ok(teruBridge.includes('待っています -> 待ってます') && teruBridge.includes('待っている -> 待ってる'));
 });
 
 await test('13. [跨组返回定位回归测试] バス停で待ってるよ。跨 guided_teru_3 与 guided_invite_3 切自由精听再切回绝不冲掉会话', async () => {

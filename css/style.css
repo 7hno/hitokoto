@@ -6108,8 +6108,8 @@ textarea:focus-visible {
   color: var(--accent);
 }
 
-.kana-fallback-status.is-error {
-  color: var(--vermilion, #C84B36);
+.kana-fallback-status.is-unavailable {
+  color: var(--ink-secondary);
 }
 
 .kana-cell.is-speaking {
