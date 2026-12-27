@@ -110,8 +110,9 @@
           <span>手机</span>
         </button>
 
-        <button id="btn-quick-lookup" type="button" class="icon-btn" title="查词与声调" aria-label="查词与声调">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <button id="btn-quick-lookup" type="button" class="icon-btn topbar-lookup-btn" title="查词与声调" aria-label="查词与声调">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>查词</span>
         </button>
 
         <button id="btn-open-sheet" type="button" class="icon-btn" title="素材、断句灵敏度与导出抽屉" aria-label="打开素材与设置抽屉">
@@ -272,8 +273,8 @@
         </div>
       </article>
 
-      <!-- 句集目录速览（一划一选直跳） -->
-      <section class="study-catalog-wrap" aria-label="本组句集目录">
+      <!-- 句集目录速览（一划一选直跳；盲听遮罩开启时一并隐藏防泄题） -->
+      <section id="study-catalog-wrap" class="study-catalog-wrap" aria-label="本组句集目录">
         <div class="study-section-label">本组全部句子（点选切换）</div>
         <div id="study-catalog-list" class="study-catalog-list"></div>
       </section>
@@ -574,7 +575,9 @@
             </div>
             <div class="pitch-speak-row">
               <button id="btn-pitch-speak" type="button" class="home-primary-btn pitch-speak-primary">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <span id="pitch-speak-icon" class="home-primary-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                </span>
                 <span id="pitch-speak-label">听读音</span>
               </button>
             </div>

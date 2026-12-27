@@ -466,6 +466,7 @@
     btnStudyEnroll: document.getElementById('btn-study-enroll'),
     btnStudySendLab: document.getElementById('btn-study-send-lab'),
     btnStudyImportMedia: document.getElementById('btn-study-import-media'),
+    studyCatalogWrap: document.getElementById('study-catalog-wrap'),
     studyCatalogList: document.getElementById('study-catalog-list'),
     btnLabBackStudy: document.getElementById('btn-lab-back-study'),
     btnToolsOpenLab: document.getElementById('btn-tools-open-lab'),
@@ -543,6 +544,7 @@
     pitchNote: document.getElementById('jp-pitch-note'),
     btnPitchSynth: document.getElementById('btn-pitch-play-synth'),
     btnPitchSpeak: document.getElementById('btn-pitch-speak'),
+    pitchSpeakIcon: document.getElementById('pitch-speak-icon'),
     pitchSpeakLabel: document.getElementById('pitch-speak-label'),
     btnPitchSendStage: document.getElementById('btn-pitch-send-stage'),
     pitchSearch: document.getElementById('jp-pitch-search'),
@@ -1131,6 +1133,7 @@
     el.studyZhText.hidden = maskOn;
     el.studyZhText.textContent = ex.zh || '';
     if (el.studyChunksSection) el.studyChunksSection.hidden = maskOn;
+    if (el.studyCatalogWrap) el.studyCatalogWrap.hidden = maskOn;
 
     el.studyPlayIcon.innerHTML = st.studyPlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
     el.studyPlayLabel.textContent = st.studyPlaying ? '暂停播放' : '播放这句';
@@ -4291,22 +4294,47 @@
     if (pat.unknown) { toast('声调待确认，暂不播放推测式音高走向'); return; }
     playSynthesizedPitch(st.pitchText, pat.morae, pat.levels, pat.particleLevel);
   });
+  let pitchSpeakBusy = false;
+
+  function setPitchSpeakUI(playing, labelText) {
+    pitchSpeakBusy = !!playing;
+    if (!el.btnPitchSpeak) return;
+    el.btnPitchSpeak.classList.toggle('is-speaking', pitchSpeakBusy);
+    el.btnPitchSpeak.setAttribute('aria-busy', pitchSpeakBusy ? 'true' : 'false');
+    if (el.pitchSpeakIcon) {
+      el.pitchSpeakIcon.innerHTML = pitchSpeakBusy ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
+    }
+    if (el.pitchSpeakLabel) {
+      el.pitchSpeakLabel.textContent = pitchSpeakBusy ? (labelText || '播放中...') : '听读音';
+    }
+  }
+
   el.btnPitchSpeak.addEventListener('click', () => {
     pairCompareSeqId += 1;
+    if (pitchSpeakBusy) {
+      try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+      stopLocalPlayer();
+      setPitchSpeakUI(false);
+      return;
+    }
     const targetText = st.pitchText;
     const pat = JP.computePitchPattern(JP.splitMorae(targetText), st.pitchAccent);
     speakJp(targetText, 0.9, {
       onStateChange: (phase) => {
-        const playing = phase === 'playing';
-        el.btnPitchSpeak.classList.toggle('is-speaking', playing);
-        el.btnPitchSpeak.setAttribute('aria-busy', playing ? 'true' : 'false');
-        if (el.pitchSpeakLabel) el.pitchSpeakLabel.textContent = playing ? '朗读中...' : '听读音';
+        if (phase === 'playing') setPitchSpeakUI(true, '朗读中...');
+        else setPitchSpeakUI(false);
       },
-      onUnavailable: (reason) => {
+      onUnavailable: async (reason) => {
         if (!pat.unknown && pat.morae.length > 0) {
           toast(`${reason}，已改播音高走势示意`);
-          playSynthesizedPitch(targetText, pat.morae, pat.levels, pat.particleLevel);
+          setPitchSpeakUI(true, '播放中...');
+          try {
+            await playSynthesizedPitchAsync(targetText, pat.morae, pat.levels, pat.particleLevel);
+          } finally {
+            setPitchSpeakUI(false);
+          }
         } else {
+          setPitchSpeakUI(false);
           toast(`${reason}，请在系统设置中安装日语语音包`);
         }
       },
