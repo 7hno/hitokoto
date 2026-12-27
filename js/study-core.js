@@ -414,12 +414,15 @@
   }
 
   /**
-   * 统计当日有效复习总次数
+   * 统计当日有效复习总次数（兼容传入 reviewLogs 数组或整个 studyState）
    */
   function countTodayEffectiveReviews(reviewLogs, now) {
     const dayKey = getLocalDayKey(now);
+    const list = Array.isArray(reviewLogs)
+      ? reviewLogs
+      : (reviewLogs && Array.isArray(reviewLogs.reviewLogs) ? reviewLogs.reviewLogs : []);
     let n = 0;
-    for (const log of (reviewLogs || [])) {
+    for (const log of list) {
       if (!log || log.undone) continue;
       if (getLocalDayKey(log.reviewedAt) === dayKey) n++;
     }
@@ -465,11 +468,25 @@
     const queue = [...dueCards, ...allowedNewCards];
     const batchCards = queue.slice(0, batchSize);
 
+    // 计算未到期卡片中最早的一条真实到期时间（无未到期卡时严格为 null，绝不伪造“明天”）
+    let nextDueAt = null;
+    for (const card of activeCards) {
+      const fs = card.fsrsState || {};
+      if (Number(fs.state) === FSRS_LIB.State.New) continue;
+      const dueDate = toDate(fs.due);
+      if (dueDate.getTime() > nowDate.getTime()) {
+        if (!nextDueAt || dueDate.getTime() < toDate(nextDueAt).getTime()) {
+          nextDueAt = dueDate.toISOString();
+        }
+      }
+    }
+
     return {
       dueCount: dueCards.length,
       newTotalCount: newCards.length,
       newAvailableCount: allowedNewCards.length,
       futureCardsCount,
+      nextDueAt,
       todayNewLearned,
       dailyNewLimit,
       todayReviews: countTodayEffectiveReviews(state.reviewLogs, nowDate),

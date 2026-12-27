@@ -1357,9 +1357,16 @@
   }
 
   /**
-   * 精选有声句集（默认来自 js/curated-sentences.js：15 条 Tatoeba 真人原声 + 2 条补充合成示例）
+   * 精选有声句集（默认来自 js/curated-sentences.js：50 条 Tatoeba 真人原声 + 2 条补充合成示例）
    */
   const CURATED_V02_EXAMPLES = Array.isArray(CURATED_INPUT) ? CURATED_INPUT : [];
+
+  /**
+   * 关联 3 句引导组合（首批 〜てる 组 + 进阶 ちゃう / どきゃ 组）
+   */
+  const GUIDED_SETS = Array.isArray(CURATED_INPUT && CURATED_INPUT.GUIDED_SETS)
+    ? CURATED_INPUT.GUIDED_SETS
+    : [];
 
   /**
    * 导出日语场景句卡或错题假名为 Anki UTF-8 BOM CSV
@@ -1381,6 +1388,7 @@
     BUILTIN_VERBS,
     JP_SCENES,
     CURATED_V02_EXAMPLES,
+    GUIDED_SETS,
     AI_PACK_PROMPT,
     getFlatKanaList,
     splitMorae,

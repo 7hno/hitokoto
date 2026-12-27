@@ -2428,5 +2428,45 @@
     },
   ];
 
+  // 关联 3 句引导组合（首批面向新手首测 〜てる 状态与进行；第二批面向进阶口语缩约 ちゃう / どきゃ）
+  CURATED_SENTENCES.GUIDED_SETS = [
+    {
+      id: 'guided_teru_3',
+      title: '入门 3 句：〜てる（正在 / 处于某状态）',
+      shortTitle: '入门 3 句（〜てる）',
+      level: 'beginner',
+      description: '三句日常短句都用到了「〜ている -> 〜て(い)る」状态与进行表达，先听出区别，再撤掉提示复核耳朵。',
+      materialIds: ['tatoeba_3565442', 'tatoeba_1656230', 'tatoeba_2562842'],
+      focusChunkIds: {
+        tatoeba_3565442: 'ck_3565442_aitemasu',
+        tatoeba_1656230: 'ck_1656230_matteru',
+        tatoeba_2562842: 'ck_2562842_futteru',
+      },
+      stepBridges: {
+        tatoeba_3565442: '先听清「開いてます（正开着）」表示当前保持的状态，下一句换到更随意的「〜てる」。',
+        tatoeba_1656230: '这句把「待っています」口语省音成了「待ってる」，留心下一句的短问句里同样的「〜てる」。',
+        tatoeba_2562842: '和前两句一样，「降ってる」是「降っている」省い，三句连起来就能稳稳听出「正在/处于某状态」。',
+      },
+    },
+    {
+      id: 'guided_chau_3',
+      title: '进阶 3 句：ちゃう / どきゃ（口语缩约）',
+      shortTitle: '进阶 3 句（ちゃう / どきゃ）',
+      level: 'advanced',
+      description: '从日常高频的「〜てしまう -> 〜ちゃった」过渡到「〜ておけば -> 〜どきゃ」，专治快语速口语连读。',
+      materialIds: ['tatoeba_3169535', 'tatoeba_3169741', 'tatoeba_3569901'],
+      focusChunkIds: {
+        tatoeba_3169535: 'ck_3169535_okoshichatta',
+        tatoeba_3169741: 'ck_3169741_noni',
+        tatoeba_3569901: 'ck_3569901_yondokya',
+      },
+      stepBridges: {
+        tatoeba_3169535: '先抓住「起こしちゃった」里无意间造成的抱歉感，下一句听它在长一点的句子里怎么连着转折词出现。',
+        tatoeba_3169741: '同样是「ちゃった」，这里叠在「のに（明明……却）」后面表示忍不住做了，下一句听更强的提前准备缩约。',
+        tatoeba_3569901: '把「読んでおけば」一层层压成「読んどきゃ」，拆透这一次，以后听番剧快语速就不再靠猜。',
+      },
+    },
+  ];
+
   return CURATED_SENTENCES;
 });

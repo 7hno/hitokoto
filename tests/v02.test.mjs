@@ -438,4 +438,58 @@ await test('8. [A07 真人原声包完整性与署名校验] 50 条 Tatoeba 真�
   }
 });
 
-console.log(`=== 完成：${passed}/8 组 v0.2 核心验收测试通过 ===`);
+await test('9. [v0.3 引导关联 3 句组与真实 nextDueAt 校验] 两组 3 句结构完整、目标词块存在且不泄题、nextDueAt 绝不伪造', async () => {
+  assert.ok(Array.isArray(JP.GUIDED_SETS) && JP.GUIDED_SETS.length >= 2);
+  const teru = JP.GUIDED_SETS.find((s) => s.id === 'guided_teru_3');
+  const chau = JP.GUIDED_SETS.find((s) => s.id === 'guided_chau_3');
+  assert.ok(teru, '缺少首批 〜てる 引导 3 句组');
+  assert.ok(chau, '缺少进阶 ちゃう / どきゃ 引导 3 句组');
+  assert.deepEqual(teru.materialIds, ['tatoeba_3565442', 'tatoeba_1656230', 'tatoeba_2562842']);
+  assert.deepEqual(chau.materialIds, ['tatoeba_3169535', 'tatoeba_3169741', 'tatoeba_3569901']);
+
+  for (const g of [teru, chau]) {
+    for (const id of g.materialIds) {
+      const ex = JP.CURATED_V02_EXAMPLES.find((e) => e.materialId === id);
+      assert.ok(ex, `引导组引用的句子不存在: ${id}`);
+      assert.equal(ex.audioType, 'real_human');
+      const focusId = g.focusChunkIds && g.focusChunkIds[id];
+      const focusCk = ex.chunks.find((c) => c.id === focusId);
+      assert.ok(focusCk, `引导组缺少有效 focusChunk: ${id} -> ${focusId}`);
+      assert.ok(focusCk.prompt && !/[\u3040-\u30ff]/.test(focusCk.prompt), `引导词块盲听提问不应泄露假名: ${focusCk.prompt}`);
+      assert.ok(g.stepBridges && g.stepBridges[id], `引导组缺少串联提示: ${id}`);
+    }
+  }
+
+  // 空库与仅未首学新卡被限额挡住时，nextDueAt 必须为 null（不得伪造“明天复习”）
+  const t0 = new Date('2026-12-27T10:00:00.000Z');
+  let st = StudyCore.createEmptyStudyState();
+  const qEmpty = StudyCore.buildReviewQueue(st, t0, { dailyNewLimit: 5, batchSize: 3 });
+  assert.equal(qEmpty.nextDueAt, null);
+
+  const bm = StudyCore.addCollectionScene(st, { title: '引导测试', jp: 'かばん開いてますよ。', zh: '你的包开着哦。', durationSec: 1.5 });
+  st = bm.state;
+  const c1 = StudyCore.createReviewCard(st, {
+    sceneId: bm.scene.sceneId,
+    clipId: bm.clip.clipId,
+    materialId: bm.material.materialId,
+    targetText: '開いてますよ',
+    prompt: '对方提醒包目前处于什么状态？',
+    answer: '开着（開いています 的口语省音）',
+  }, t0);
+  st = c1.state;
+  const qZeroLimit = StudyCore.buildReviewQueue(st, t0, { dailyNewLimit: 0, batchSize: 3 });
+  assert.equal(qZeroLimit.totalEligible, 0);
+  assert.equal(qZeroLimit.nextDueAt, null);
+
+  // 评分后卡片排到未来，nextDueAt 必须精确等于该卡的 fsrsState.due；当日有效复习计数数组与状态对象均正常
+  const rGood = StudyCore.rateReviewCard(st, c1.card.cardId, 'good', t0, 'req_nextdue_1');
+  st = rGood.state;
+  const qFuture = StudyCore.buildReviewQueue(st, new Date(t0.getTime() + 60 * 1000), { dailyNewLimit: 5, batchSize: 3 });
+  assert.equal(qFuture.totalEligible, 0);
+  assert.equal(qFuture.futureCardsCount, 1);
+  assert.equal(qFuture.nextDueAt, rGood.card.fsrsState.due);
+  assert.equal(StudyCore.countTodayEffectiveReviews(st.reviewLogs, t0), 1);
+  assert.equal(StudyCore.countTodayEffectiveReviews(st, t0), 1);
+});
+
+console.log(`=== 完成：${passed}/9 组 v0.2/v0.3 核心验收测试通过 ===`);

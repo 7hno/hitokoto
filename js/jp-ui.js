@@ -47,7 +47,7 @@
     homeAssistOpen: false,
     homePlaying: false,
 
-    // 新版精听句集页状态
+    // 新版精听句集页状态（带我学一句 / 自己精听 双线并存）
     studyLevel: 'all', // 'all' | 'beginner' | 'intermediate' | 'advanced' | 'supplement'
     studySelectedId: '',
     studyBlind: false,
@@ -55,8 +55,12 @@
     studyLoop: false,
     studyRate: 1.0,
     studyPlaying: false,
+    guidedPlaying: false,
+    guidedPeekOpen: false,
+    cardSubmitting: false,
     postCardBanner: null, // { cardId, targetText }
     labLoadedSourceId: '',
+    labReturnContext: null, // { view, studyMode, setId, index, step, level, materialId, libSubTab, label }
     libraryCuratedLevel: 'all',
 
     // 复习会话状态
@@ -154,13 +158,95 @@
 
   function loadV02Prefs() {
     const raw = loadJson(V02_PREF_KEY, {});
+    const todayKey = StudyCore.getLocalDayKey(new Date());
+    const rawDaily = raw.dailyProgress && typeof raw.dailyProgress === 'object' ? raw.dailyProgress : null;
+    const dailyProgress = rawDaily && rawDaily.dayKey === todayKey
+      ? {
+          dayKey: todayKey,
+          practicedIds: Array.isArray(rawDaily.practicedIds) ? rawDaily.practicedIds.slice(0, 200) : [],
+          breakthroughIds: Array.isArray(rawDaily.breakthroughIds) ? rawDaily.breakthroughIds.slice(0, 200) : [],
+          addedCardIds: Array.isArray(rawDaily.addedCardIds) ? rawDaily.addedCardIds.slice(0, 200) : [],
+        }
+      : { dayKey: todayKey, practicedIds: [], breakthroughIds: [], addedCardIds: [] };
+
+    const rawGuided = raw.guidedSession && typeof raw.guidedSession === 'object' ? raw.guidedSession : null;
+    const guidedSession = rawGuided && rawGuided.setId
+      ? {
+          setId: String(rawGuided.setId),
+          index: Math.max(0, Math.trunc(Number(rawGuided.index) || 0)),
+          materialId: String(rawGuided.materialId || ''),
+          step: ['listen', 'check', 'relisten', 'decide', 'summary'].includes(rawGuided.step) ? rawGuided.step : 'listen',
+          firstRating: ['understood', 'partial', 'missed'].includes(rawGuided.firstRating) ? rawGuided.firstRating : null,
+          relistenRating: ['got_it', 'still_fuzzy'].includes(rawGuided.relistenRating) ? rawGuided.relistenRating : null,
+          usedHint: !!rawGuided.usedHint,
+          cardAddedId: String(rawGuided.cardAddedId || ''),
+          cardAddedTarget: String(rawGuided.cardAddedTarget || ''),
+          inProgress: !!rawGuided.inProgress,
+          results: rawGuided.results && typeof rawGuided.results === 'object' ? rawGuided.results : {},
+          updatedAt: String(rawGuided.updatedAt || ''),
+        }
+      : null;
+
+    const rawFree = raw.freeStudyState && typeof raw.freeStudyState === 'object' ? raw.freeStudyState : null;
+    const freeStudyState = rawFree
+      ? {
+          level: ['all', 'beginner', 'intermediate', 'advanced', 'supplement'].includes(rawFree.level) ? rawFree.level : 'all',
+          selectedId: String(rawFree.selectedId || ''),
+          blind: !!rawFree.blind,
+          loop: !!rawFree.loop,
+          rate: Number(rawFree.rate) > 0 && Number(rawFree.rate) < 1 ? 0.75 : 1.0,
+        }
+      : null;
+
     return {
       preset: raw.preset === 'experienced' ? 'experienced' : 'beginner',
       dailyNewLimit: Number.isFinite(Number(raw.dailyNewLimit))
         ? Math.max(0, Math.min(50, Math.trunc(Number(raw.dailyNewLimit))))
         : StudyCore.DEFAULT_DAILY_NEW_LIMIT,
       lastSession: raw.lastSession || null,
+      onboarded: !!raw.onboarded,
+      studyMode: raw.studyMode === 'free' ? 'free' : 'guided',
+      guidedSession,
+      freeStudyState,
+      dailyProgress,
     };
+  }
+
+  function ensureTodayDailyProgress() {
+    const todayKey = StudyCore.getLocalDayKey(new Date());
+    if (!st.v02Prefs.dailyProgress || st.v02Prefs.dailyProgress.dayKey !== todayKey) {
+      st.v02Prefs.dailyProgress = { dayKey: todayKey, practicedIds: [], breakthroughIds: [], addedCardIds: [] };
+    }
+    return st.v02Prefs.dailyProgress;
+  }
+
+  function recordDailyPracticed(materialId) {
+    if (!materialId) return;
+    const dp = ensureTodayDailyProgress();
+    if (!dp.practicedIds.includes(materialId)) dp.practicedIds.push(materialId);
+    saveV02Prefs();
+  }
+
+  function recordDailyBreakthrough(materialId) {
+    if (!materialId) return;
+    const dp = ensureTodayDailyProgress();
+    if (!dp.practicedIds.includes(materialId)) dp.practicedIds.push(materialId);
+    if (!dp.breakthroughIds.includes(materialId)) dp.breakthroughIds.push(materialId);
+    saveV02Prefs();
+  }
+
+  function recordDailyCardAdded(cardId) {
+    if (!cardId) return;
+    const dp = ensureTodayDailyProgress();
+    if (!dp.addedCardIds.includes(cardId)) dp.addedCardIds.push(cardId);
+    saveV02Prefs();
+  }
+
+  function removeDailyCardAdded(cardId) {
+    if (!cardId) return;
+    const dp = ensureTodayDailyProgress();
+    dp.addedCardIds = dp.addedCardIds.filter((id) => id !== cardId);
+    saveV02Prefs();
   }
 
   function saveV02Prefs() {
@@ -406,6 +492,8 @@
 
     // 首页（西窗烛式极简三态）
     homeEnvNotices: document.getElementById('home-env-notices'),
+    btnHomeResumeGuided: document.getElementById('btn-home-resume-guided'),
+    homeResumeGuidedText: document.getElementById('home-resume-guided-text'),
     btnHomeDueBanner: document.getElementById('btn-home-due-banner'),
     homeDueBannerText: document.getElementById('home-due-banner-text'),
     homeContextTag: document.getElementById('home-context-tag'),
@@ -430,11 +518,19 @@
     homePrimaryIcon: document.getElementById('home-primary-icon'),
     homePrimaryLabel: document.getElementById('home-primary-label'),
     btnHomeGoListen: document.getElementById('btn-home-go-listen'),
+    btnHomeStartGuided: document.getElementById('btn-home-start-guided'),
     btnHomeNextExample: document.getElementById('btn-home-next-example'),
     btnHomeResume: document.getElementById('btn-home-resume'),
     btnHomeImport: document.getElementById('btn-home-import'),
 
-    // 精听句集学习页与二级语调实验室返回键
+    // 精听页（带我学一句 / 自己精听 双线与跟读返回键）
+    studyModeSeg: document.getElementById('study-mode-seg'),
+    btnGuidedExitHome: document.getElementById('btn-guided-exit-home'),
+    studyGuidedStage: document.getElementById('study-guided-stage'),
+    studyFreeStage: document.getElementById('study-free-stage'),
+    guidedSetTabs: document.getElementById('guided-set-tabs'),
+    guidedProgressLabel: document.getElementById('guided-progress-label'),
+    guidedCard: document.getElementById('guided-card'),
     studyLevelTabs: document.getElementById('study-level-tabs'),
     btnStudyOpenLab: document.getElementById('btn-study-open-lab'),
     btnStudyPrev: document.getElementById('btn-study-prev'),
@@ -577,6 +673,7 @@
     cmCandidatesList: document.getElementById('cm-candidates-list'),
     cmDupAlert: document.getElementById('cm-dup-alert'),
     formCreateCard: document.getElementById('form-create-card'),
+    btnCmSubmit: document.getElementById('btn-cm-submit'),
     cmTarget: document.getElementById('cm-target'),
     cmPrompt: document.getElementById('cm-prompt'),
     cmAnswer: document.getElementById('cm-answer'),
@@ -615,7 +712,8 @@
     });
   }
 
-  function setMainView(view) {
+  function setMainView(view, opts) {
+    const o = opts || {};
     const nextView = ['home', 'listen', 'lab', 'review', 'library'].includes(view) ? view : 'home';
     if (st.mainView === 'lab' && nextView !== 'lab') {
       if (window.ShadowAppBridge && window.ShadowAppBridge.stopAllActivity) {
@@ -626,6 +724,7 @@
       stopLocalPlayer();
       st.homePlaying = false;
       st.studyPlaying = false;
+      st.guidedPlaying = false;
       if (nextView !== 'review') {
         clearTimeout(reviewFeedbackTimer);
         st.reviewSession.feedback = null;
@@ -660,7 +759,8 @@
     } else if (nextView === 'listen') {
       renderStudyView();
     } else if (nextView === 'lab') {
-      ensureLabHasDefaultSentence();
+      updateLabReturnButtonLabel();
+      if (!o.skipLabDefault) ensureLabHasDefaultSentence();
       if (window.ShadowAppBridge && window.ShadowAppBridge.redraw) {
         requestAnimationFrame(() => window.ShadowAppBridge.redraw());
       }
@@ -901,6 +1001,23 @@
       btn.classList.toggle('is-active', btn.getAttribute('data-preset') === st.v02Prefs.preset);
     });
 
+    // 首页顺序：短暂离开后优先恢复未完成的引导会话
+    if (el.btnHomeResumeGuided) {
+      const gs = st.v02Prefs.guidedSession;
+      const canResumeGuided = !!(gs && gs.inProgress && gs.step !== 'summary' && getGuidedSetById(gs.setId));
+      if (canResumeGuided) {
+        const gSet = getGuidedSetById(gs.setId);
+        const total = (gSet && gSet.materialIds ? gSet.materialIds.length : 3);
+        const stepNames = { listen: '盲听自评', check: '核对词块', relisten: '遮住再听', decide: '决定下一步' };
+        el.btnHomeResumeGuided.hidden = false;
+        if (el.homeResumeGuidedText) {
+          el.homeResumeGuidedText.textContent = `未完成的引导练习：${gSet.shortTitle}，第 ${Math.min(gs.index + 1, total)} / ${total} 句（${stepNames[gs.step] || '继续'}）`;
+        }
+      } else {
+        el.btnHomeResumeGuided.hidden = true;
+      }
+    }
+
     // 决定首页三种清晰视图：1) 有到期盲听卡  2) 暂无到期但有有效上次精听记录（未主动换句） 3) 首次打开或浏览示例
     const hasDueReady = model.mode === 'due_ready';
     const showDue = hasDueReady && !st.homeBrowseExample;
@@ -1067,7 +1184,1227 @@
     });
   }
 
-  // ==================== 新版精听句集页控制器（主角专注内容学习，语调实验室退居二级） ====================
+  // ==================== 引导练习（带我学一句）同页微闭环与双线切换 ====================
+  function getGuidedSets() {
+    return Array.isArray(JP.GUIDED_SETS) ? JP.GUIDED_SETS : [];
+  }
+
+  function getGuidedSetById(setId) {
+    const sets = getGuidedSets();
+    if (sets.length === 0) return null;
+    return sets.find((s) => s.id === setId) || sets[0];
+  }
+
+  function getGuidedExample(setObj, idx) {
+    if (!setObj || !Array.isArray(setObj.materialIds) || setObj.materialIds.length === 0) return null;
+    const clamped = Math.max(0, Math.min(setObj.materialIds.length - 1, idx));
+    const matId = setObj.materialIds[clamped];
+    return (JP.CURATED_V02_EXAMPLES || []).find((e) => e.materialId === matId) || null;
+  }
+
+  function getGuidedFocusChunk(setObj, ex) {
+    if (!ex || !Array.isArray(ex.chunks) || ex.chunks.length === 0) return null;
+    const targetId = setObj && setObj.focusChunkIds && setObj.focusChunkIds[ex.materialId];
+    if (targetId) {
+      const hit = ex.chunks.find((c) => c.id === targetId);
+      if (hit) return hit;
+    }
+    return ex.chunks.find((c) => c.beginnerPick) || ex.chunks[0];
+  }
+
+  function createFreshGuidedSession(setId, index, preserveResults) {
+    const setObj = getGuidedSetById(setId);
+    const total = setObj && setObj.materialIds ? setObj.materialIds.length : 0;
+    const clamped = total > 0 ? Math.max(0, Math.min(total - 1, Number(index) || 0)) : 0;
+    const ex = getGuidedExample(setObj, clamped);
+    return {
+      setId: setObj ? setObj.id : 'guided_teru_3',
+      index: clamped,
+      materialId: ex ? ex.materialId : '',
+      step: 'listen',
+      firstRating: null,
+      relistenRating: null,
+      usedHint: false,
+      cardAddedId: '',
+      cardAddedTarget: '',
+      inProgress: true,
+      results: preserveResults && typeof preserveResults === 'object' ? Object.assign({}, preserveResults) : {},
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  function ensureActiveGuidedSession() {
+    const sets = getGuidedSets();
+    if (sets.length === 0) return null;
+    let gs = st.v02Prefs.guidedSession;
+    if (!gs || !getGuidedSetById(gs.setId)) {
+      gs = createFreshGuidedSession(sets[0].id, 0);
+      st.v02Prefs.guidedSession = gs;
+      saveV02Prefs();
+    }
+    const setObj = getGuidedSetById(gs.setId);
+    const total = setObj.materialIds.length;
+    if (gs.index < 0 || gs.index >= total) gs.index = 0;
+    const ex = getGuidedExample(setObj, gs.index);
+    if (ex) gs.materialId = ex.materialId;
+    return gs;
+  }
+
+  function persistGuidedSession() {
+    if (st.v02Prefs.guidedSession) {
+      st.v02Prefs.guidedSession.updatedAt = new Date().toISOString();
+    }
+    saveV02Prefs();
+  }
+
+  function persistFreeStudyState() {
+    st.v02Prefs.freeStudyState = {
+      level: st.studyLevel,
+      selectedId: st.studySelectedId,
+      blind: !!st.studyBlind,
+      loop: !!st.studyLoop,
+      rate: st.studyRate < 1 ? 0.75 : 1.0,
+    };
+    saveV02Prefs();
+  }
+
+  function moveGuidedToIndex(nextIndex) {
+    const gs = ensureActiveGuidedSession();
+    if (!gs) return;
+    const setObj = getGuidedSetById(gs.setId);
+    const total = setObj ? setObj.materialIds.length : 0;
+    stopLocalPlayer();
+    st.guidedPlaying = false;
+    st.guidedPeekOpen = false;
+    if (nextIndex >= total) {
+      gs.step = 'summary';
+      gs.inProgress = false;
+      st.v02Prefs.onboarded = true;
+      persistGuidedSession();
+      renderStudyView();
+      return;
+    }
+    const ex = getGuidedExample(setObj, nextIndex);
+    gs.index = Math.max(0, nextIndex);
+    gs.materialId = ex ? ex.materialId : '';
+    gs.step = 'listen';
+    gs.firstRating = null;
+    gs.relistenRating = null;
+    gs.usedHint = false;
+    gs.cardAddedId = '';
+    gs.cardAddedTarget = '';
+    gs.inProgress = true;
+    persistGuidedSession();
+    renderStudyView();
+  }
+
+  function startGuidedPractice(setId, index, opts) {
+    const o = opts || {};
+    stopLocalPlayer();
+    st.guidedPlaying = false;
+    st.guidedPeekOpen = false;
+    st.v02Prefs.studyMode = 'guided';
+    if (o.reset || !st.v02Prefs.guidedSession || (setId && st.v02Prefs.guidedSession.setId !== setId) || st.v02Prefs.guidedSession.step === 'summary') {
+      st.v02Prefs.guidedSession = createFreshGuidedSession(setId || 'guided_teru_3', index || 0);
+    } else {
+      st.v02Prefs.guidedSession.inProgress = true;
+    }
+    if (o.markOnboarded) st.v02Prefs.onboarded = true;
+    saveV02Prefs();
+    setMainView('listen');
+  }
+
+  function setStudyMode(mode, opts) {
+    const o = opts || {};
+    const nextMode = mode === 'free' ? 'free' : 'guided';
+    stopLocalPlayer();
+    st.studyPlaying = false;
+    st.guidedPlaying = false;
+    st.guidedPeekOpen = false;
+
+    const prevMode = st.v02Prefs.studyMode;
+    st.v02Prefs.studyMode = nextMode;
+    if (o.markOnboarded !== false) st.v02Prefs.onboarded = true;
+
+    if (nextMode === 'free' && prevMode === 'guided') {
+      const gs = st.v02Prefs.guidedSession;
+      if (gs && gs.materialId) {
+        st.studyLevel = 'all';
+        st.studySelectedId = gs.materialId;
+        st.studyBlindRevealed = false;
+        persistFreeStudyState();
+      }
+    } else if (nextMode === 'guided') {
+      // 同一句支持从「自己精听」切入「带我学一句」
+      const curFreeId = st.studySelectedId;
+      let matchedSet = null;
+      let matchedIdx = -1;
+      if (curFreeId && prevMode === 'free') {
+        for (const s of getGuidedSets()) {
+          const i = (s.materialIds || []).indexOf(curFreeId);
+          if (i >= 0) {
+            matchedSet = s;
+            matchedIdx = i;
+            break;
+          }
+        }
+      }
+      if (matchedSet && matchedIdx >= 0) {
+        const prevResults = st.v02Prefs.guidedSession && st.v02Prefs.guidedSession.setId === matchedSet.id
+          ? st.v02Prefs.guidedSession.results
+          : {};
+        st.v02Prefs.guidedSession = createFreshGuidedSession(matchedSet.id, matchedIdx, prevResults);
+      } else {
+        const gs = ensureActiveGuidedSession();
+        if (gs && gs.step === 'summary') {
+          st.v02Prefs.guidedSession = createFreshGuidedSession(gs.setId, 0);
+        } else if (gs) {
+          gs.inProgress = true;
+        }
+      }
+    }
+    saveV02Prefs();
+    renderStudyView();
+  }
+
+  function exitGuidedToHome() {
+    stopLocalPlayer();
+    st.guidedPlaying = false;
+    st.guidedPeekOpen = false;
+    st.v02Prefs.onboarded = true;
+    const gs = st.v02Prefs.guidedSession;
+    if (gs) {
+      const hasAnyProgress = gs.index > 0 || gs.step !== 'listen' || Object.keys(gs.results || {}).length > 0;
+      if (!hasAnyProgress || gs.step === 'summary') {
+        gs.inProgress = false;
+      }
+    }
+    saveV02Prefs();
+    setMainView('home');
+  }
+
+  async function playGuidedAudio(ex, customRate) {
+    if (!ex) return;
+    if (customRate === undefined && st.guidedPlaying && activeAudioPlayer && !activeAudioPlayer.paused) {
+      stopLocalPlayer();
+      st.guidedPlaying = false;
+      renderGuidedStage();
+      return;
+    }
+    const rate = customRate != null ? customRate : 1.0;
+    const resolved = await resolveExampleAudioBlob(ex);
+    if (!resolved || !resolved.blob) {
+      toast('音频加载失败，请检查网络连接或稍后重试');
+      return;
+    }
+    stopLocalPlayer();
+    const url = URL.createObjectURL(resolved.blob);
+    const a = new Audio(url);
+    a.playbackRate = rate;
+    if ('preservesPitch' in a) a.preservesPitch = true;
+    if ('webkitPreservesPitch' in a) a.webkitPreservesPitch = true;
+    if ('mozPreservesPitch' in a) a.mozPreservesPitch = true;
+    activeAudioPlayer = a;
+    activeAudioUrl = url;
+    st.guidedPlaying = true;
+    recordStudySession(ex);
+    renderGuidedStage();
+    a.onended = () => {
+      st.guidedPlaying = false;
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url);
+        activeAudioUrl = null;
+        activeAudioPlayer = null;
+      }
+      if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
+    };
+    a.play().catch(() => {
+      st.guidedPlaying = false;
+      if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
+      toast('音频播放被浏览器拦截，请再点击一次');
+    });
+  }
+
+  async function enrollGuidedFocusChunk(ex, focusChunk) {
+    if (!ex || !focusChunk || st.cardSubmitting) return;
+    const dups = StudyCore.findDuplicateCards(st.studyState, focusChunk.text, 'audio_recall');
+    if (dups.length > 0) {
+      toast(`「${focusChunk.text}」已在复习队列中，未重复建卡`);
+      renderGuidedStage();
+      return;
+    }
+
+    st.cardSubmitting = true;
+    renderGuidedStage();
+    try {
+      const resolved = await resolveExampleAudioBlob(ex);
+      if (!resolved || !resolved.blob) {
+        toast('音频尚未加载成功，暂无法建立盲听复习卡');
+        return;
+      }
+      const clipId = StudyCore.createStableId('clip');
+      const saveRes = await AudioStore.saveClip(clipId, resolved.blob, {
+        fileName: `${ex.title || 'guided'}.wav`,
+        durationSec: 0,
+        mimeType: resolved.blob.type || 'audio/mpeg',
+        audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
+      });
+      if (saveRes.meta) st.clipMetaMap.set(clipId, saveRes.meta);
+      if (saveRes.status === 'failed') {
+        toast('音频切片保存失败，未能建立盲听卡');
+        return;
+      }
+
+      const addRes = StudyCore.addCollectionScene(st.studyState, {
+        materialId: StudyCore.createStableId('mat'),
+        clipId,
+        title: ex.title || '引导精听素材',
+        sourceType: 'curated_demo',
+        audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
+        sourceCredit: ex.sourceCredit || '',
+        license: ex.license || '',
+        startSec: 0,
+        endSec: 0,
+        durationSec: 0,
+        storageStatus: saveRes.status,
+        jp: ex.jp,
+        kana: ex.kana || '',
+        kanaStatus: ex.kanaStatus || 'verified',
+        zh: ex.zh || '',
+        notes: ex.tip || '',
+        category: ex.levelLabel || '带我学一句',
+        bookmarked: false,
+      });
+
+      const createRes = StudyCore.createReviewCard(addRes.state, {
+        sceneId: addRes.scene.sceneId,
+        clipId,
+        materialId: addRes.material.materialId,
+        direction: 'audio_recall',
+        targetText: focusChunk.text,
+        reading: focusChunk.reading || '',
+        accent: focusChunk.accent !== undefined ? focusChunk.accent : null,
+        prompt: focusChunk.prompt || '听原声，说出这句话里这个表达的意思。',
+        answer: focusChunk.answer || focusChunk.meaning || ex.zh || '',
+        explanation: focusChunk.meaning || '',
+        contrastTip: focusChunk.contrast || ex.tip || '',
+        sentenceJp: ex.jp,
+        sentenceKana: ex.kana || '',
+        sentenceKanaStatus: ex.kanaStatus || 'verified',
+        sentenceZh: ex.zh || '',
+        sourceTitle: ex.title || '',
+        audioType: resolved.isReal ? 'real_human' : 'synthetic_temp',
+      }, new Date());
+
+      if (!createRes.ok) {
+        toast('建卡失败，请稍后重试');
+        return;
+      }
+
+      const commitRes = await StudyStore.commitState(createRes.state);
+      if (!commitRes.ok) {
+        toast('写入学习进度失败，卡片未保存，请重试');
+        return;
+      }
+
+      st.studyState = createRes.state;
+      const gs = ensureActiveGuidedSession();
+      if (gs && gs.materialId === ex.materialId) {
+        gs.cardAddedId = createRes.card.cardId;
+        gs.cardAddedTarget = focusChunk.text;
+        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+          cardAddedId: createRes.card.cardId,
+        });
+        persistGuidedSession();
+      }
+      recordDailyCardAdded(createRes.card.cardId);
+      updateDueBadges();
+      toast('已加入复习，等待首次练习（可随时撤销）');
+    } finally {
+      st.cardSubmitting = false;
+      if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') {
+        renderGuidedStage();
+      }
+    }
+  }
+
+  async function undoGuidedCardAdded(cardId, materialId) {
+    if (!cardId) return;
+    const undoRes = StudyCore.undoCreateCard(st.studyState, cardId);
+    if (!undoRes.ok) {
+      toast('未能撤销该卡片');
+      return;
+    }
+    const cr = await StudyStore.commitState(undoRes.state);
+    if (!cr.ok) {
+      toast('撤销提交失败，请重试');
+      return;
+    }
+    st.studyState = undoRes.state;
+    removeDailyCardAdded(cardId);
+    const gs = st.v02Prefs.guidedSession;
+    if (gs && gs.cardAddedId === cardId) {
+      gs.cardAddedId = '';
+      gs.cardAddedTarget = '';
+      if (materialId && gs.results && gs.results[materialId]) {
+        gs.results[materialId].cardAddedId = '';
+      }
+      persistGuidedSession();
+    }
+    updateDueBadges();
+    renderHome();
+    if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
+    toast('已撤销本次建卡，不影响原句与学习记录');
+  }
+
+  function renderGuidedStepTrack(activeStep) {
+    const track = document.createElement('div');
+    track.className = 'guided-step-track';
+    const order = ['listen', 'check', 'relisten', 'decide'];
+    const curPos = order.indexOf(activeStep);
+    [
+      { key: 'listen', label: '1 盲听' },
+      { key: 'check', label: '2 核对' },
+      { key: 'relisten', label: '3 再听' },
+    ].forEach((item, idx) => {
+      const span = document.createElement('span');
+      const isDone = curPos > idx;
+      const isActive = curPos === idx;
+      span.className = 'guided-step-item' + (isActive ? ' is-active' : (isDone ? ' is-done' : ''));
+      span.textContent = item.label;
+      track.appendChild(span);
+    });
+    return track;
+  }
+
+  function openLabFromOrigin(targetEx, originContext) {
+    st.labReturnContext = originContext || { view: 'listen', studyMode: st.v02Prefs.studyMode, label: '回到刚才那一句' };
+    updateLabReturnButtonLabel();
+    if (targetEx) {
+      if (st.labLoadedSourceId === targetEx.materialId) {
+        setMainView('lab');
+        return;
+      }
+      openCuratedExampleInLab(targetEx, false);
+      return;
+    }
+    setMainView('lab');
+  }
+
+  function updateLabReturnButtonLabel() {
+    if (!el.btnLabBackStudy) return;
+    if (st.labReturnContext && st.labReturnContext.label) {
+      el.btnLabBackStudy.textContent = st.labReturnContext.label;
+    } else {
+      el.btnLabBackStudy.textContent = '回到精听';
+    }
+  }
+
+  function returnFromLab() {
+    const ctx = st.labReturnContext;
+    if (!ctx) {
+      setMainView('listen');
+      return;
+    }
+    if (ctx.view === 'listen') {
+      st.v02Prefs.studyMode = ctx.studyMode === 'free' ? 'free' : 'guided';
+      if (ctx.studyMode === 'guided' && ctx.setId) {
+        const gs = ensureActiveGuidedSession();
+        if (gs) {
+          gs.setId = ctx.setId;
+          gs.index = Number.isFinite(ctx.index) ? ctx.index : gs.index;
+          if (ctx.step) gs.step = ctx.step;
+          if (ctx.materialId) gs.materialId = ctx.materialId;
+          gs.inProgress = gs.step !== 'summary';
+          persistGuidedSession();
+        }
+      } else if (ctx.studyMode === 'free') {
+        if (ctx.level) st.studyLevel = ctx.level;
+        if (ctx.materialId) st.studySelectedId = ctx.materialId;
+        persistFreeStudyState();
+      }
+      saveV02Prefs();
+      setMainView('listen');
+      return;
+    }
+    if (ctx.view === 'review') {
+      setMainView('review');
+      return;
+    }
+    if (ctx.view === 'library') {
+      setMainView('library');
+      if (ctx.libSubTab) setLibSubTab(ctx.libSubTab);
+      return;
+    }
+    setMainView('listen');
+  }
+
+  function renderGuidedStage() {
+    if (!el.guidedCard) return;
+    const sets = getGuidedSets();
+    const gs = ensureActiveGuidedSession();
+    if (!gs || sets.length === 0) {
+      el.guidedCard.textContent = '';
+      const empty = document.createElement('p');
+      empty.className = 'guided-sub-copy';
+      empty.textContent = '暂未找到引导句集，请切换到「自己精听」浏览全部句子。';
+      el.guidedCard.appendChild(empty);
+      return;
+    }
+
+    const setObj = getGuidedSetById(gs.setId);
+    const total = setObj.materialIds.length;
+    const ex = getGuidedExample(setObj, gs.index);
+    const focusChunk = getGuidedFocusChunk(setObj, ex);
+
+    // 渲染组合切换标签
+    if (el.guidedSetTabs) {
+      el.guidedSetTabs.textContent = '';
+      sets.forEach((s) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'study-level-pill' + (s.id === setObj.id ? ' is-active' : '');
+        btn.textContent = s.shortTitle || s.title;
+        btn.addEventListener('click', () => {
+          if (s.id === gs.setId && gs.step !== 'summary') return;
+          stopLocalPlayer();
+          st.guidedPlaying = false;
+          st.guidedPeekOpen = false;
+          st.v02Prefs.onboarded = true;
+          st.v02Prefs.guidedSession = createFreshGuidedSession(s.id, 0);
+          saveV02Prefs();
+          renderGuidedStage();
+        });
+        el.guidedSetTabs.appendChild(btn);
+      });
+    }
+
+    if (el.guidedProgressLabel) {
+      el.guidedProgressLabel.hidden = true;
+    }
+
+    el.guidedCard.textContent = '';
+
+    // ===== 步骤 5：本轮小结（如实区分练过、即时重新听懂、FSRS 盲听回忆、加入复习） =====
+    if (gs.step === 'summary') {
+      const dp = ensureTodayDailyProgress();
+      const fsrsToday = StudyCore.countTodayEffectiveReviews(st.studyState.reviewLogs, new Date());
+      const qDue = StudyCore.buildReviewQueue(st.studyState, new Date(), {
+        dailyNewLimit: st.v02Prefs.dailyNewLimit,
+        batchSize: StudyCore.DEFAULT_BATCH_SIZE,
+      });
+
+      const head = document.createElement('div');
+      head.className = 'guided-step-row';
+      const kicker = document.createElement('span');
+      kicker.className = 'home-origin-label';
+      kicker.textContent = '本轮练习小结';
+      const subTag = document.createElement('span');
+      subTag.className = 'home-index-label';
+      subTag.textContent = setObj.shortTitle;
+      head.append(kicker, subTag);
+
+      const lead = document.createElement('p');
+      lead.className = 'guided-lead-copy';
+      lead.textContent = '下面分开记录你刚才即时听懂的变化，以及隔日独立回忆的进度。';
+
+      const grid = document.createElement('div');
+      grid.className = 'guided-summary-stats';
+      [
+        { label: '今日练过', val: `${dp.practicedIds.length} 句` },
+        { label: '刚才撤提示后听懂', val: `${dp.breakthroughIds.length} 句` },
+        { label: '今日盲听回忆', val: `${fsrsToday} 次` },
+        { label: '今日加入复习', val: `${dp.addedCardIds.length} 张` },
+      ].forEach((m) => {
+        const cell = document.createElement('div');
+        cell.className = 'guided-stat-cell';
+        const l = document.createElement('span');
+        l.className = 'guided-stat-label';
+        l.textContent = m.label;
+        const v = document.createElement('strong');
+        v.className = 'guided-stat-value';
+        v.textContent = m.val;
+        cell.append(l, v);
+        grid.appendChild(cell);
+      });
+
+      const note = document.createElement('p');
+      note.className = 'guided-sub-copy';
+      note.textContent = '即时听懂只说明“刚才听出来了”，隔天还能不能独立想起来，交给盲听复习检查。';
+
+      const replayTitle = document.createElement('div');
+      replayTitle.className = 'study-section-label';
+      replayTitle.textContent = '本组 3 句快速回听';
+
+      const replayList = document.createElement('div');
+      replayList.className = 'guided-replay-list';
+      setObj.materialIds.forEach((matId, idx) => {
+        const itemEx = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.materialId === matId);
+        if (!itemEx) return;
+        const rec = gs.results && gs.results[matId];
+        let statusText = '本轮未练';
+        if (rec) {
+          if (rec.breakthrough) statusText = '撤提示后听懂';
+          else if (rec.firstRating === 'understood') statusText = '本来就听懂';
+          else if (rec.relistenRating === 'still_fuzzy') statusText = '暂先放下';
+          else if (rec.skipped) statusText = '已跳过';
+          else statusText = '已听过';
+        }
+        const row = document.createElement('div');
+        row.className = 'guided-replay-row';
+        const copy = document.createElement('div');
+        copy.className = 'guided-replay-copy';
+        const jp = document.createElement('div');
+        jp.className = 'guided-replay-jp';
+        jp.setAttribute('lang', 'ja');
+        jp.textContent = `${idx + 1}. ${itemEx.jp}`;
+        const meta = document.createElement('div');
+        meta.className = 'guided-replay-meta';
+        meta.textContent = `${itemEx.zh}（${statusText}）`;
+        copy.append(jp, meta);
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'home-assist-btn';
+        playBtn.textContent = '回听';
+        playBtn.addEventListener('click', () => playGuidedAudio(itemEx, 1.0));
+        row.append(copy, playBtn);
+        replayList.appendChild(row);
+      });
+
+      const primaryRow = document.createElement('div');
+      primaryRow.className = 'guided-actions-primary';
+      const nextSet = sets.find((s) => s.id !== setObj.id) || setObj;
+      const nextSetBtn = document.createElement('button');
+      nextSetBtn.type = 'button';
+      nextSetBtn.className = 'home-primary-btn';
+      nextSetBtn.textContent = nextSet.id !== setObj.id
+        ? `继续试 ${nextSet.shortTitle}`
+        : `再练一遍 ${setObj.shortTitle}`;
+      nextSetBtn.addEventListener('click', () => startGuidedPractice(nextSet.id, 0, { reset: true, markOnboarded: true }));
+      primaryRow.appendChild(nextSetBtn);
+
+      if (qDue.totalEligible > 0) {
+        const revBtn = document.createElement('button');
+        revBtn.type = 'button';
+        revBtn.className = 'home-outline-btn';
+        revBtn.textContent = `去盲听复习（${qDue.totalEligible} 张）`;
+        revBtn.addEventListener('click', () => setMainView('review'));
+        primaryRow.appendChild(revBtn);
+      }
+
+      const secRow = document.createElement('div');
+      secRow.className = 'guided-actions-secondary';
+      const freeBtn = document.createElement('button');
+      freeBtn.type = 'button';
+      freeBtn.className = 'home-link-btn';
+      freeBtn.textContent = '切换到自己精听';
+      freeBtn.addEventListener('click', () => setStudyMode('free'));
+      const homeBtn = document.createElement('button');
+      homeBtn.type = 'button';
+      homeBtn.className = 'home-link-btn';
+      homeBtn.textContent = '回首页';
+      homeBtn.addEventListener('click', exitGuidedToHome);
+      secRow.append(freeBtn, homeBtn);
+
+      el.guidedCard.append(head, lead, grid, note, replayTitle, replayList, primaryRow, secRow);
+      return;
+    }
+
+    if (!ex) return;
+
+    const topRow = document.createElement('div');
+    topRow.className = 'guided-step-row';
+    const kicker = document.createElement('span');
+    kicker.className = 'home-origin-label guided-progress-label';
+    kicker.textContent = `第 ${gs.index + 1} / ${total} 句`;
+    topRow.append(kicker, renderGuidedStepTrack(gs.step));
+
+    // ===== 步骤 1：盲听 + 初次自评 =====
+    if (gs.step === 'listen') {
+      const lead = document.createElement('p');
+      lead.className = 'guided-lead-copy';
+      lead.textContent = '先不看字，点下面播放听一遍原声，凭耳朵判断听懂了多少。';
+
+      const audioRow = document.createElement('div');
+      audioRow.className = 'guided-audio-row';
+
+      const playBtn = document.createElement('button');
+      playBtn.id = 'btn-guided-play';
+      playBtn.type = 'button';
+      playBtn.className = 'home-primary-btn';
+      const playIcon = document.createElement('span');
+      playIcon.className = 'home-primary-icon';
+      playIcon.innerHTML = st.guidedPlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
+      const playLbl = document.createElement('span');
+      playLbl.textContent = st.guidedPlaying ? '暂停播放' : '播放原声';
+      playBtn.append(playIcon, playLbl);
+      playBtn.addEventListener('click', () => playGuidedAudio(ex));
+
+      const slowBtn = document.createElement('button');
+      slowBtn.id = 'btn-guided-slow';
+      slowBtn.type = 'button';
+      slowBtn.className = 'home-outline-btn';
+      slowBtn.textContent = '0.75× 慢播';
+      slowBtn.addEventListener('click', () => playGuidedAudio(ex, 0.75));
+      audioRow.append(playBtn, slowBtn);
+
+      const qBlock = document.createElement('div');
+      qBlock.className = 'guided-question-block';
+      const qTitle = document.createElement('p');
+      qTitle.className = 'guided-question-title';
+      qTitle.textContent = '这句原声，你刚才听懂了吗？';
+
+      const rateGrid = document.createElement('div');
+      rateGrid.className = 'guided-rating-grid';
+      [
+        { key: 'understood', label: '听懂了', sub: '意思清楚' },
+        { key: 'partial', label: '懂一点', sub: '听出几个词' },
+        { key: 'missed', label: '没听懂', sub: '基本没听清' },
+      ].forEach((opt) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'guided-rate-btn';
+        b.dataset.guidedFirstRate = opt.key;
+        b.appendChild(document.createTextNode(opt.label));
+        const sp = document.createElement('span');
+        sp.textContent = opt.sub;
+        b.appendChild(sp);
+        b.addEventListener('click', () => {
+          stopLocalPlayer();
+          st.guidedPlaying = false;
+          gs.firstRating = opt.key;
+          gs.step = 'check';
+          gs.inProgress = true;
+          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { firstRating: opt.key });
+          st.v02Prefs.onboarded = true;
+          recordDailyPracticed(ex.materialId);
+          recordStudySession(ex);
+          persistGuidedSession();
+          renderGuidedStage();
+        });
+        rateGrid.appendChild(b);
+      });
+      qBlock.append(qTitle, rateGrid);
+
+      const secRow = document.createElement('div');
+      secRow.className = 'guided-actions-secondary';
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'home-link-btn';
+      skipBtn.textContent = gs.index < total - 1 ? '先跳过这句' : '查看本组小结';
+      skipBtn.addEventListener('click', () => {
+        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { skipped: true });
+        moveGuidedToIndex(gs.index + 1);
+      });
+      const finishBtn = document.createElement('button');
+      finishBtn.type = 'button';
+      finishBtn.className = 'home-link-btn';
+      finishBtn.textContent = '今天到这里';
+      finishBtn.addEventListener('click', () => {
+        if (Object.keys(gs.results || {}).length > 0 || ensureTodayDailyProgress().practicedIds.length > 0) {
+          gs.step = 'summary';
+          gs.inProgress = false;
+          st.v02Prefs.onboarded = true;
+          persistGuidedSession();
+          renderGuidedStage();
+        } else {
+          exitGuidedToHome();
+        }
+      });
+      secRow.append(skipBtn, finishBtn);
+
+      el.guidedCard.append(topRow, lead, audioRow, qBlock, secRow);
+      return;
+    }
+
+    // ===== 步骤 2：核对原文、译文与 1 个核心学习点 =====
+    if (gs.step === 'check') {
+      const lead = document.createElement('p');
+      lead.className = 'guided-sub-copy';
+      lead.textContent = gs.firstRating === 'understood'
+        ? '对照一下原文和译文，看看是不是和刚才听懂的意思一样。'
+        : '先看懂句意和下面这 1 个表达，等会儿遮住提示再听一次。';
+
+      const readWrap = document.createElement('div');
+      readWrap.className = 'study-reading-body';
+      const jaEl = document.createElement('div');
+      jaEl.className = 'home-ja-sentence';
+      jaEl.setAttribute('lang', 'ja');
+      renderRubySentence(jaEl, ex, ex.jp, true);
+      const zhEl = document.createElement('p');
+      zhEl.className = 'home-zh-text';
+      zhEl.textContent = ex.zh || '';
+      readWrap.append(jaEl, zhEl);
+
+      const audioRow = document.createElement('div');
+      audioRow.className = 'guided-audio-row';
+      const replayBtn = document.createElement('button');
+      replayBtn.type = 'button';
+      replayBtn.className = 'home-outline-btn';
+      replayBtn.textContent = st.guidedPlaying ? '暂停播放' : '对照再听一遍';
+      replayBtn.addEventListener('click', () => playGuidedAudio(ex));
+      const slowBtn = document.createElement('button');
+      slowBtn.type = 'button';
+      slowBtn.className = 'home-assist-btn';
+      slowBtn.textContent = '0.75× 慢播';
+      slowBtn.addEventListener('click', () => playGuidedAudio(ex, 0.75));
+      audioRow.append(replayBtn, slowBtn);
+
+      el.guidedCard.append(topRow, lead, readWrap, audioRow);
+
+      // 默认只解释 1 个目标学习点
+      if (focusChunk) {
+        const focusBox = document.createElement('div');
+        focusBox.className = 'guided-focus-box';
+
+        const focusHead = document.createElement('div');
+        focusHead.className = 'guided-focus-head';
+        const left = document.createElement('div');
+        const term = document.createElement('div');
+        term.className = 'guided-focus-term';
+        term.setAttribute('lang', 'ja');
+        term.textContent = focusChunk.text;
+        const meta = document.createElement('div');
+        meta.className = 'guided-focus-meta';
+        meta.textContent = `${focusChunk.reading || ''}${focusChunk.role ? ` / ${focusChunk.role}` : ''}`;
+        left.append(term, meta);
+
+        const spkBtn = document.createElement('button');
+        spkBtn.type = 'button';
+        spkBtn.className = 'home-assist-btn';
+        spkBtn.textContent = '听词音';
+        spkBtn.addEventListener('click', () => speakJp(focusChunk.reading || focusChunk.text, 0.88));
+        focusHead.append(left, spkBtn);
+
+        const meaning = document.createElement('div');
+        meaning.className = 'guided-focus-meaning';
+        meaning.textContent = focusChunk.meaning || '';
+        focusBox.append(focusHead, meaning);
+
+        if (focusChunk.contrast) {
+          const cont = document.createElement('div');
+          cont.className = 'guided-focus-contrast';
+          cont.textContent = focusChunk.contrast;
+          focusBox.appendChild(cont);
+        }
+
+        const bridgeTxt = setObj.stepBridges && setObj.stepBridges[ex.materialId];
+        if (bridgeTxt) {
+          const det = document.createElement('details');
+          det.className = 'guided-extra-details';
+          const sum = document.createElement('summary');
+          sum.textContent = '这一句和同组句子的联系';
+          const p = document.createElement('p');
+          p.textContent = bridgeTxt;
+          det.append(sum, p);
+          focusBox.appendChild(det);
+        }
+
+        const otherChunks = (ex.chunks || []).filter((c) => c.id !== focusChunk.id);
+        if (otherChunks.length > 0) {
+          const detOther = document.createElement('details');
+          detOther.className = 'guided-extra-details';
+          const sumOther = document.createElement('summary');
+          sumOther.textContent = `查看本句其他词块（${otherChunks.length} 个）`;
+          otherChunks.forEach((oc) => {
+            const p = document.createElement('p');
+            p.textContent = `${oc.text}（${oc.reading || ''}）：${oc.meaning || ''}`;
+            detOther.appendChild(p);
+          });
+          focusBox.appendChild(detOther);
+        }
+
+        el.guidedCard.appendChild(focusBox);
+      }
+
+      const primaryRow = document.createElement('div');
+      primaryRow.className = 'guided-actions-primary';
+      const secRow = document.createElement('div');
+      secRow.className = 'guided-actions-secondary';
+
+      if (gs.firstRating === 'understood') {
+        const okNextBtn = document.createElement('button');
+        okNextBtn.type = 'button';
+        okNextBtn.className = 'home-primary-btn';
+        okNextBtn.textContent = '意思对上了，继续';
+        okNextBtn.addEventListener('click', () => {
+          gs.step = 'decide';
+          persistGuidedSession();
+          renderGuidedStage();
+        });
+
+        const verifyBtn = document.createElement('button');
+        verifyBtn.type = 'button';
+        verifyBtn.className = 'home-outline-btn';
+        verifyBtn.textContent = '遮住提示再听一次';
+        verifyBtn.addEventListener('click', () => {
+          stopLocalPlayer();
+          st.guidedPlaying = false;
+          st.guidedPeekOpen = false;
+          gs.step = 'relisten';
+          persistGuidedSession();
+          renderGuidedStage();
+        });
+        primaryRow.append(okNextBtn, verifyBtn);
+
+        // 允许核对后改口
+        const reviseBtn = document.createElement('button');
+        reviseBtn.type = 'button';
+        reviseBtn.className = 'home-link-btn';
+        reviseBtn.textContent = '其实刚才听偏了（改为没听懂）';
+        reviseBtn.addEventListener('click', () => {
+          gs.firstRating = 'missed';
+          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { firstRating: 'missed' });
+          persistGuidedSession();
+          renderGuidedStage();
+        });
+        secRow.appendChild(reviseBtn);
+      } else {
+        const relistenBtn = document.createElement('button');
+        relistenBtn.id = 'btn-guided-go-relisten';
+        relistenBtn.type = 'button';
+        relistenBtn.className = 'home-primary-btn';
+        relistenBtn.textContent = '遮住提示，再听一遍';
+        relistenBtn.addEventListener('click', () => {
+          stopLocalPlayer();
+          st.guidedPlaying = false;
+          st.guidedPeekOpen = false;
+          gs.step = 'relisten';
+          persistGuidedSession();
+          renderGuidedStage();
+        });
+        primaryRow.appendChild(relistenBtn);
+
+        const reviseOkBtn = document.createElement('button');
+        reviseOkBtn.type = 'button';
+        reviseOkBtn.className = 'home-link-btn';
+        reviseOkBtn.textContent = '核对后发现本来就懂';
+        reviseOkBtn.addEventListener('click', () => {
+          gs.firstRating = 'understood';
+          gs.step = 'decide';
+          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { firstRating: 'understood' });
+          persistGuidedSession();
+          renderGuidedStage();
+        });
+        secRow.appendChild(reviseOkBtn);
+      }
+
+      const shadowBtn = document.createElement('button');
+      shadowBtn.type = 'button';
+      shadowBtn.className = 'home-outline-btn';
+      shadowBtn.textContent = '去跟读这句';
+      shadowBtn.addEventListener('click', () => openLabFromOrigin(ex, {
+        view: 'listen',
+        studyMode: 'guided',
+        setId: gs.setId,
+        index: gs.index,
+        step: gs.step,
+        materialId: ex.materialId,
+        label: '回到刚才那一句',
+      }));
+      primaryRow.appendChild(shadowBtn);
+
+      const dropBtn = document.createElement('button');
+      dropBtn.type = 'button';
+      dropBtn.className = 'home-link-btn';
+      dropBtn.textContent = gs.index < total - 1 ? '先放下，换下一句' : '先放下，看本组小结';
+      dropBtn.addEventListener('click', () => {
+        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { relistenRating: 'still_fuzzy' });
+        moveGuidedToIndex(gs.index + 1);
+      });
+      secRow.appendChild(dropBtn);
+
+      el.guidedCard.append(primaryRow, secRow);
+      return;
+    }
+
+    // ===== 步骤 3：遮住全部提示，再听一次验证耳朵是否抓住了 =====
+    if (gs.step === 'relisten') {
+      const lead = document.createElement('p');
+      lead.className = 'guided-lead-copy';
+      lead.textContent = '现在已遮住原文、译文和词解，再听一遍原声。';
+
+      const audioRow = document.createElement('div');
+      audioRow.className = 'guided-audio-row';
+
+      const playBtn = document.createElement('button');
+      playBtn.id = 'btn-guided-play';
+      playBtn.type = 'button';
+      playBtn.className = 'home-primary-btn';
+      const playIcon = document.createElement('span');
+      playIcon.className = 'home-primary-icon';
+      playIcon.innerHTML = st.guidedPlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
+      const playLbl = document.createElement('span');
+      playLbl.textContent = st.guidedPlaying ? '暂停播放' : '再听一遍原声';
+      playBtn.append(playIcon, playLbl);
+      playBtn.addEventListener('click', () => playGuidedAudio(ex));
+
+      const slowBtn = document.createElement('button');
+      slowBtn.type = 'button';
+      slowBtn.className = 'home-outline-btn';
+      slowBtn.textContent = '0.75× 慢播';
+      slowBtn.addEventListener('click', () => playGuidedAudio(ex, 0.75));
+
+      const peekBtn = document.createElement('button');
+      peekBtn.type = 'button';
+      peekBtn.className = 'home-assist-btn';
+      peekBtn.textContent = st.guidedPeekOpen ? '重新遮住' : '偷看一眼';
+      peekBtn.addEventListener('click', () => {
+        st.guidedPeekOpen = !st.guidedPeekOpen;
+        if (st.guidedPeekOpen) {
+          gs.usedHint = true;
+          persistGuidedSession();
+        }
+        renderGuidedStage();
+      });
+      audioRow.append(playBtn, slowBtn, peekBtn);
+
+      el.guidedCard.append(topRow, lead, audioRow);
+
+      if (st.guidedPeekOpen) {
+        const peekBox = document.createElement('div');
+        peekBox.className = 'guided-peek-box';
+        const jp = document.createElement('div');
+        jp.className = 'guided-replay-jp';
+        jp.setAttribute('lang', 'ja');
+        jp.textContent = ex.jp;
+        const zh = document.createElement('div');
+        zh.className = 'guided-replay-meta';
+        zh.textContent = ex.zh;
+        peekBox.append(jp, zh);
+        el.guidedCard.appendChild(peekBox);
+      }
+
+      const qBlock = document.createElement('div');
+      qBlock.className = 'guided-question-block';
+      const qTitle = document.createElement('p');
+      qTitle.className = 'guided-question-title';
+      qTitle.textContent = '刚才没听清的地方，现在听出来了吗？';
+
+      const rateGrid = document.createElement('div');
+      rateGrid.className = 'guided-rating-grid cols-2';
+
+      const gotBtn = document.createElement('button');
+      gotBtn.type = 'button';
+      gotBtn.className = 'guided-rate-btn is-primary-choice';
+      gotBtn.dataset.guidedRelistenRate = 'got_it';
+      gotBtn.appendChild(document.createTextNode('现在听懂了'));
+      const gotSub = document.createElement('span');
+      gotSub.textContent = '撤掉提示也能听清';
+      gotBtn.appendChild(gotSub);
+      gotBtn.addEventListener('click', () => {
+        stopLocalPlayer();
+        st.guidedPlaying = false;
+        st.guidedPeekOpen = false;
+        gs.relistenRating = 'got_it';
+        gs.step = 'decide';
+        const isBreakthrough = gs.firstRating !== 'understood';
+        if (isBreakthrough) recordDailyBreakthrough(ex.materialId);
+        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+          firstRating: gs.firstRating,
+          relistenRating: 'got_it',
+          breakthrough: isBreakthrough,
+        });
+        persistGuidedSession();
+        renderGuidedStage();
+      });
+
+      const fuzzyBtn = document.createElement('button');
+      fuzzyBtn.type = 'button';
+      fuzzyBtn.className = 'guided-rate-btn';
+      fuzzyBtn.dataset.guidedRelistenRate = 'still_fuzzy';
+      fuzzyBtn.appendChild(document.createTextNode('还是有点模糊'));
+      const fuzzySub = document.createElement('span');
+      fuzzySub.textContent = '没关系，可收复习或先放下';
+      fuzzyBtn.appendChild(fuzzySub);
+      fuzzyBtn.addEventListener('click', () => {
+        stopLocalPlayer();
+        st.guidedPlaying = false;
+        st.guidedPeekOpen = false;
+        gs.relistenRating = 'still_fuzzy';
+        gs.step = 'decide';
+        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+          firstRating: gs.firstRating,
+          relistenRating: 'still_fuzzy',
+          breakthrough: false,
+        });
+        persistGuidedSession();
+        renderGuidedStage();
+      });
+
+      rateGrid.append(gotBtn, fuzzyBtn);
+      qBlock.append(qTitle, rateGrid);
+
+      const secRow = document.createElement('div');
+      secRow.className = 'guided-actions-secondary';
+      const backCheck = document.createElement('button');
+      backCheck.type = 'button';
+      backCheck.className = 'home-link-btn';
+      backCheck.textContent = '回去再看一眼词解';
+      backCheck.addEventListener('click', () => {
+        st.guidedPeekOpen = false;
+        gs.step = 'check';
+        persistGuidedSession();
+        renderGuidedStage();
+      });
+      const dropBtn = document.createElement('button');
+      dropBtn.type = 'button';
+      dropBtn.className = 'home-link-btn';
+      dropBtn.textContent = gs.index < total - 1 ? '先放下，换下一句' : '查看本组小结';
+      dropBtn.addEventListener('click', () => moveGuidedToIndex(gs.index + 1));
+      secRow.append(backCheck, dropBtn);
+
+      el.guidedCard.append(qBlock, secRow);
+      return;
+    }
+
+    // ===== 步骤 4：诚实反馈 + 可选加入盲听复习 + 明确下一步 =====
+    const headline = document.createElement('p');
+    headline.className = 'guided-lead-copy';
+    const subline = document.createElement('p');
+    subline.className = 'guided-sub-copy';
+    if (gs.relistenRating === 'got_it' && gs.firstRating !== 'understood') {
+      headline.textContent = '这句已经听出来了';
+      subline.textContent = '刚才还没完全听清，撤掉提示后再听能抓住了。这部分只计入今日即时听懂，不改动盲听复习间隔。';
+    } else if (gs.firstRating === 'understood') {
+      headline.textContent = '意思已经对上了';
+      subline.textContent = '这句你本来就能听懂，可以直接去下一句，或者去跟读打磨语调。';
+    } else {
+      headline.textContent = '暂时还有点模糊也没关系';
+      subline.textContent = '可以把卡住的这个词块收进盲听复习隔天再听，也可以直接先放下换下一句。';
+    }
+
+    const recap = document.createElement('div');
+    recap.className = 'guided-replay-row';
+    const recapCopy = document.createElement('div');
+    recapCopy.className = 'guided-replay-copy';
+    const recapJp = document.createElement('div');
+    recapJp.className = 'guided-replay-jp';
+    recapJp.setAttribute('lang', 'ja');
+    recapJp.textContent = ex.jp;
+    const recapZh = document.createElement('div');
+    recapZh.className = 'guided-replay-meta';
+    recapZh.textContent = ex.zh;
+    recapCopy.append(recapJp, recapZh);
+    const recapPlay = document.createElement('button');
+    recapPlay.type = 'button';
+    recapPlay.className = 'home-assist-btn';
+    recapPlay.textContent = '再听一遍';
+    recapPlay.addEventListener('click', () => playGuidedAudio(ex, 1.0));
+    recap.append(recapCopy, recapPlay);
+
+    el.guidedCard.append(topRow, headline, subline, recap);
+
+    // 可选加入盲听复习（建卡与不建卡两条路都畅通）
+    if (focusChunk) {
+      const enrollBox = document.createElement('div');
+      enrollBox.className = 'guided-enroll-box';
+
+      const activeCard = gs.cardAddedId
+        ? (st.studyState.cards || []).find((c) => !c.archived && c.cardId === gs.cardAddedId)
+        : null;
+      const existingDups = StudyCore.findDuplicateCards(st.studyState, focusChunk.text, 'audio_recall');
+
+      if (activeCard) {
+        const statusEl = document.createElement('div');
+        statusEl.className = 'guided-enroll-status';
+        statusEl.textContent = `「${gs.cardAddedTarget || focusChunk.text}」已加入复习，等待首次练习`;
+        const row = document.createElement('div');
+        row.className = 'guided-actions-secondary';
+        const undoBtn = document.createElement('button');
+        undoBtn.id = 'btn-guided-undo-card';
+        undoBtn.type = 'button';
+        undoBtn.className = 'home-link-btn';
+        undoBtn.textContent = '撤销建卡';
+        undoBtn.addEventListener('click', () => undoGuidedCardAdded(activeCard.cardId, ex.materialId));
+        row.appendChild(undoBtn);
+        enrollBox.append(statusEl, row);
+      } else if (existingDups.length > 0) {
+        const statusEl = document.createElement('div');
+        statusEl.className = 'guided-sub-copy';
+        statusEl.textContent = `「${focusChunk.text}」已经在你的盲听复习里了。`;
+        const row = document.createElement('div');
+        row.className = 'guided-actions-secondary';
+        const customBtn = document.createElement('button');
+        customBtn.type = 'button';
+        customBtn.className = 'home-link-btn';
+        customBtn.textContent = '想选本句其他表达建卡';
+        customBtn.addEventListener('click', () => enrollFromCuratedExample(ex, null));
+        row.appendChild(customBtn);
+        enrollBox.append(statusEl, row);
+      } else {
+        const ask = document.createElement('div');
+        ask.className = 'guided-sub-copy';
+        ask.textContent = `要过几天再盲听检查一次「${focusChunk.text}」吗？（可选，不加也能直接继续）`;
+        const row = document.createElement('div');
+        row.className = 'guided-actions-primary';
+        const addBtn = document.createElement('button');
+        addBtn.id = 'btn-guided-add-card';
+        addBtn.type = 'button';
+        addBtn.className = 'home-outline-btn';
+        addBtn.disabled = !!st.cardSubmitting;
+        addBtn.textContent = st.cardSubmitting ? '正在加入复习...' : '加入盲听复习（1 张）';
+        addBtn.addEventListener('click', () => enrollGuidedFocusChunk(ex, focusChunk));
+
+        const otherBtn = document.createElement('button');
+        otherBtn.type = 'button';
+        otherBtn.className = 'home-link-btn';
+        otherBtn.textContent = '改选其他词块';
+        otherBtn.addEventListener('click', () => enrollFromCuratedExample(ex, focusChunk));
+        row.append(addBtn, otherBtn);
+        enrollBox.append(ask, row);
+      }
+
+      el.guidedCard.appendChild(enrollBox);
+    }
+
+    const primaryRow = document.createElement('div');
+    primaryRow.className = 'guided-actions-primary';
+
+    const nextBtn = document.createElement('button');
+    nextBtn.id = 'btn-guided-next';
+    nextBtn.type = 'button';
+    nextBtn.className = 'home-primary-btn';
+    nextBtn.textContent = gs.index < total - 1
+      ? `学下一句（第 ${gs.index + 2} / ${total} 句）`
+      : '查看本组 3 句小结';
+    nextBtn.addEventListener('click', () => moveGuidedToIndex(gs.index + 1));
+
+    const shadowBtn = document.createElement('button');
+    shadowBtn.type = 'button';
+    shadowBtn.className = 'home-outline-btn';
+    shadowBtn.textContent = '去跟读这句';
+    shadowBtn.addEventListener('click', () => openLabFromOrigin(ex, {
+      view: 'listen',
+      studyMode: 'guided',
+      setId: gs.setId,
+      index: gs.index,
+      step: 'decide',
+      materialId: ex.materialId,
+      label: '回到刚才那一句',
+    }));
+    primaryRow.append(nextBtn, shadowBtn);
+
+    const secRow = document.createElement('div');
+    secRow.className = 'guided-actions-secondary';
+    const doneBtn = document.createElement('button');
+    doneBtn.type = 'button';
+    doneBtn.className = 'home-link-btn';
+    doneBtn.textContent = '今天到这里';
+    doneBtn.addEventListener('click', () => {
+      gs.step = 'summary';
+      gs.inProgress = false;
+      st.v02Prefs.onboarded = true;
+      persistGuidedSession();
+      renderGuidedStage();
+    });
+    secRow.appendChild(doneBtn);
+
+    el.guidedCard.append(primaryRow, secRow);
+  }
+
+  // ==================== 自由精听句集页控制器 ====================
   function getFilteredStudyExamples() {
     const all = JP.CURATED_V02_EXAMPLES || [];
     if (st.studyLevel === 'all') return all;
@@ -1100,6 +2437,23 @@
 
   function renderStudyView() {
     if (!el.viewStudy) return;
+    const isGuided = st.v02Prefs.studyMode === 'guided';
+    if (el.studyModeSeg) {
+      el.studyModeSeg.querySelectorAll('[data-study-mode]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.getAttribute('data-study-mode') === (isGuided ? 'guided' : 'free'));
+      });
+    }
+    if (el.btnGuidedExitHome) {
+      el.btnGuidedExitHome.hidden = !isGuided;
+    }
+    if (el.studyGuidedStage) el.studyGuidedStage.hidden = !isGuided;
+    if (el.studyFreeStage) el.studyFreeStage.hidden = isGuided;
+
+    if (isGuided) {
+      renderGuidedStage();
+      return;
+    }
+
     const list = getFilteredStudyExamples();
     const ex = getActiveStudyExample();
     const idx = ex ? list.findIndex((x) => x.materialId === ex.materialId) : -1;
@@ -1232,6 +2586,7 @@
         st.studyPlaying = false;
         st.studySelectedId = item.materialId;
         st.studyBlindRevealed = false;
+        persistFreeStudyState();
         recordStudySession(item);
         renderStudyView();
       });
@@ -1330,11 +2685,18 @@
   }
 
   async function openExampleInStudy(ex, autoPlay) {
-    if (!ex) { setMainView('listen'); return; }
+    st.v02Prefs.studyMode = 'free';
+    st.v02Prefs.onboarded = true;
+    if (!ex) {
+      saveV02Prefs();
+      setMainView('listen');
+      return;
+    }
     st.studyLevel = 'all';
     st.studySelectedId = ex.materialId;
     st.studyBlind = st.v02Prefs.preset === 'experienced';
     st.studyBlindRevealed = false;
+    persistFreeStudyState();
     recordStudySession(ex);
     setMainView('listen');
     if (autoPlay) await playStudyExampleAudio(1.0);
@@ -1343,8 +2705,9 @@
   async function openCuratedExampleInLab(ex, autoPlay) {
     if (!ex || !window.ShadowAppBridge || !window.ShadowAppBridge.loadCuratedExample) return;
     st.labLoadedSourceId = ex.materialId;
+    recordStudySession(ex);
     const resolved = await resolveExampleAudioBlob(ex);
-    setMainView('lab');
+    setMainView('lab', { skipLabDefault: true });
     await window.ShadowAppBridge.loadCuratedExample(ex, {
       autoPlay: !!autoPlay,
       realBlob: resolved && resolved.isReal ? resolved.blob : null,
@@ -1422,7 +2785,8 @@
       return;
     }
     const mat = (st.studyState.materials || []).find((m) => m.materialId === scene.materialId);
-    setMainView('lab');
+    st.labLoadedSourceId = scene.sceneId;
+    setMainView('lab', { skipLabDefault: true });
     await window.ShadowAppBridge.loadRealAudioClip({
       clipId: scene.clipId,
       sceneId: scene.sceneId,
@@ -1714,7 +3078,7 @@
 
   async function submitCreateCardForm(e) {
     e.preventDefault();
-    if (!st.cardDraft) return;
+    if (!st.cardDraft || st.cardSubmitting) return;
     const targetText = el.cmTarget.value.trim();
     const prompt = el.cmPrompt.value.trim();
     const answer = el.cmAnswer.value.trim();
@@ -1724,122 +3088,147 @@
       return;
     }
 
-    const draft = st.cardDraft;
-    let workingState = st.studyState;
-    let clipId = draft.clipId;
-    let sceneId = draft.sceneId;
-    let materialId = draft.materialId;
-
-    // 直接从精听建卡时，保存必要音频切片但不强制把句卡标记为收藏
-    if (!clipId) {
-      if (!draft.payload || !draft.payload.wavBlob) {
-        toast('缺少可播放的原声音频，暂不能生成盲听卡');
-        return;
-      }
-      clipId = StudyCore.createStableId('clip');
-      const saveRes = await AudioStore.saveClip(clipId, draft.payload.wavBlob, {
-        fileName: `${draft.payload.sourceTitle || 'review'}.wav`,
-        durationSec: draft.payload.durationSec || 0,
-        mimeType: 'audio/wav',
-        audioType: draft.payload.audioType || 'user_import',
-      });
-      if (saveRes.meta) st.clipMetaMap.set(clipId, saveRes.meta);
-      if (saveRes.status === 'failed') {
-        toast('音频切片保存失败，未能建立盲听卡');
-        return;
-      }
-      const ex = draft.example;
-      const addRes = StudyCore.addCollectionScene(workingState, {
-        materialId: StudyCore.createStableId('mat'),
-        clipId,
-        title: draft.payload.sourceTitle || '精听建卡素材',
-        sourceType: ex ? 'curated_demo' : 'user_import',
-        audioType: draft.payload.audioType || 'user_import',
-        sourceCredit: draft.payload.sourceCredit || '',
-        license: draft.payload.license || '',
-        startSec: draft.payload.startSec || 0,
-        endSec: draft.payload.endSec || draft.payload.durationSec || 0,
-        durationSec: draft.payload.durationSec || 0,
-        storageStatus: saveRes.status,
-        jp: draft.parsed.jp,
-        kana: ex && ex.jp === draft.parsed.jp ? ex.kana : draft.parsed.kana,
-        kanaStatus: ex && ex.jp === draft.parsed.jp ? ex.kanaStatus : 'unverified',
-        zh: draft.parsed.zh,
-        notes: draft.payload.hint || '',
-        category: draft.payload.sourceTitle || '来自精听',
-        bookmarked: false, // 不强制收藏
-      });
-      workingState = addRes.state;
-      sceneId = addRes.scene.sceneId;
-      materialId = addRes.material.materialId;
+    st.cardSubmitting = true;
+    if (el.btnCmSubmit) {
+      el.btnCmSubmit.disabled = true;
+      el.btnCmSubmit.textContent = '正在加入复习...';
     }
+    try {
+      const draft = st.cardDraft;
+      let workingState = st.studyState;
+      let clipId = draft.clipId;
+      let sceneId = draft.sceneId;
+      let materialId = draft.materialId;
 
-    const ex = draft.example;
-    const createRes = StudyCore.createReviewCard(workingState, {
-      sceneId,
-      clipId,
-      materialId,
-      direction: 'audio_recall',
-      targetText,
-      reading: draft.reading || '',
-      accent: draft.accent !== undefined ? draft.accent : null,
-      prompt,
-      answer,
-      explanation: answer,
-      contrastTip: contrast,
-      sentenceJp: draft.parsed.jp,
-      sentenceKana: ex && ex.jp === draft.parsed.jp ? ex.kana : draft.parsed.kana,
-      sentenceKanaStatus: ex && ex.jp === draft.parsed.jp ? ex.kanaStatus : 'unverified',
-      sentenceZh: draft.parsed.zh,
-      sourceTitle: draft.payload.sourceTitle || '',
-      audioType: draft.payload.audioType || 'user_import',
-    }, new Date());
-
-    if (!createRes.ok) {
-      toast(createRes.reason === 'missing_audio' ? '缺少音频，无法建立盲听卡' : '建卡失败，请重试');
-      return;
-    }
-
-    const commitRes = await StudyStore.commitState(createRes.state);
-    if (!commitRes.ok) {
-      toast('写入学习进度失败，卡片未保存，请重试');
-      return;
-    }
-
-    st.studyState = createRes.state;
-    const newCardId = createRes.card.cardId;
-    el.cardModal.hidden = true;
-    st.cardDraft = null;
-    updateDueBadges();
-    renderHome();
-    if (st.mainView === 'library') renderCollectionPane();
-
-    if (st.mainView === 'listen') {
-      st.postCardBanner = { cardId: newCardId, targetText };
-      renderStudyView();
-      clearTimeout(postCardBannerTimer);
-      postCardBannerTimer = setTimeout(() => {
-        if (st.postCardBanner && st.postCardBanner.cardId === newCardId) {
-          st.postCardBanner = null;
-          if (st.mainView === 'listen') renderStudyView();
+      // 直接从精听建卡时，保存必要音频切片但不强制把句卡标记为收藏
+      if (!clipId) {
+        if (!draft.payload || !draft.payload.wavBlob) {
+          toast('缺少可播放的原声音频，暂不能生成盲听卡');
+          return;
         }
-      }, 6500);
-    } else {
-      toast('已加入 1 张原声盲听卡', {
-        label: '撤销建卡',
-        onClick: async () => {
-          const undoRes = StudyCore.undoCreateCard(st.studyState, newCardId);
-          if (!undoRes.ok) return;
-          const c2 = await StudyStore.commitState(undoRes.state);
-          if (c2.ok) {
-            st.studyState = undoRes.state;
-            updateDueBadges();
-            renderHome();
-            if (st.mainView === 'library') renderCollectionPane();
-            toast('已撤销本次建卡，原收藏未受影响');
+        clipId = StudyCore.createStableId('clip');
+        const saveRes = await AudioStore.saveClip(clipId, draft.payload.wavBlob, {
+          fileName: `${draft.payload.sourceTitle || 'review'}.wav`,
+          durationSec: draft.payload.durationSec || 0,
+          mimeType: 'audio/wav',
+          audioType: draft.payload.audioType || 'user_import',
+        });
+        if (saveRes.meta) st.clipMetaMap.set(clipId, saveRes.meta);
+        if (saveRes.status === 'failed') {
+          toast('音频切片保存失败，未能建立盲听卡');
+          return;
+        }
+        const ex = draft.example;
+        const addRes = StudyCore.addCollectionScene(workingState, {
+          materialId: StudyCore.createStableId('mat'),
+          clipId,
+          title: draft.payload.sourceTitle || '精听建卡素材',
+          sourceType: ex ? 'curated_demo' : 'user_import',
+          audioType: draft.payload.audioType || 'user_import',
+          sourceCredit: draft.payload.sourceCredit || '',
+          license: draft.payload.license || '',
+          startSec: draft.payload.startSec || 0,
+          endSec: draft.payload.endSec || draft.payload.durationSec || 0,
+          durationSec: draft.payload.durationSec || 0,
+          storageStatus: saveRes.status,
+          jp: draft.parsed.jp,
+          kana: ex && ex.jp === draft.parsed.jp ? ex.kana : draft.parsed.kana,
+          kanaStatus: ex && ex.jp === draft.parsed.jp ? ex.kanaStatus : 'unverified',
+          zh: draft.parsed.zh,
+          notes: draft.payload.hint || '',
+          category: draft.payload.sourceTitle || '来自精听',
+          bookmarked: false, // 不强制收藏
+        });
+        workingState = addRes.state;
+        sceneId = addRes.scene.sceneId;
+        materialId = addRes.material.materialId;
+      }
+
+      const ex = draft.example;
+      const createRes = StudyCore.createReviewCard(workingState, {
+        sceneId,
+        clipId,
+        materialId,
+        direction: 'audio_recall',
+        targetText,
+        reading: draft.reading || '',
+        accent: draft.accent !== undefined ? draft.accent : null,
+        prompt,
+        answer,
+        explanation: answer,
+        contrastTip: contrast,
+        sentenceJp: draft.parsed.jp,
+        sentenceKana: ex && ex.jp === draft.parsed.jp ? ex.kana : draft.parsed.kana,
+        sentenceKanaStatus: ex && ex.jp === draft.parsed.jp ? ex.kanaStatus : 'unverified',
+        sentenceZh: draft.parsed.zh,
+        sourceTitle: draft.payload.sourceTitle || '',
+        audioType: draft.payload.audioType || 'user_import',
+      }, new Date());
+
+      if (!createRes.ok) {
+        toast(createRes.reason === 'missing_audio' ? '缺少音频，无法建立盲听卡' : '建卡失败，请重试');
+        return;
+      }
+
+      const commitRes = await StudyStore.commitState(createRes.state);
+      if (!commitRes.ok) {
+        toast('写入学习进度失败，卡片未保存，请重试');
+        return;
+      }
+
+      st.studyState = createRes.state;
+      const newCardId = createRes.card.cardId;
+      recordDailyCardAdded(newCardId);
+      el.cardModal.hidden = true;
+      st.cardDraft = null;
+      updateDueBadges();
+      renderHome();
+      if (st.mainView === 'library') renderCollectionPane();
+
+      if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') {
+        const gs = st.v02Prefs.guidedSession;
+        if (gs && ex && gs.materialId === ex.materialId) {
+          gs.cardAddedId = newCardId;
+          gs.cardAddedTarget = targetText;
+          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { cardAddedId: newCardId });
+          persistGuidedSession();
+        }
+        renderGuidedStage();
+        toast('已加入复习，等待首次练习（可随时撤销）');
+      } else if (st.mainView === 'listen') {
+        st.postCardBanner = { cardId: newCardId, targetText };
+        renderStudyView();
+        clearTimeout(postCardBannerTimer);
+        postCardBannerTimer = setTimeout(() => {
+          if (st.postCardBanner && st.postCardBanner.cardId === newCardId) {
+            st.postCardBanner = null;
+            if (st.mainView === 'listen') renderStudyView();
           }
-        },
-      });
+        }, 6500);
+      } else {
+        toast('已加入复习，等待首次练习（1 张）', {
+          label: '撤销建卡',
+          onClick: async () => {
+            const undoRes = StudyCore.undoCreateCard(st.studyState, newCardId);
+            if (!undoRes.ok) return;
+            const c2 = await StudyStore.commitState(undoRes.state);
+            if (c2.ok) {
+              st.studyState = undoRes.state;
+              removeDailyCardAdded(newCardId);
+              updateDueBadges();
+              renderHome();
+              if (st.mainView === 'library') renderCollectionPane();
+              toast('已撤销本次建卡，原收藏未受影响');
+            }
+          },
+        });
+      }
+    } finally {
+      st.cardSubmitting = false;
+      if (el.btnCmSubmit) {
+        el.btnCmSubmit.disabled = false;
+        el.btnCmSubmit.textContent = '确认加入复习（1 张）';
+      }
     }
   }
 
@@ -1910,6 +3299,28 @@
     if (idx + t.length < text.length) {
       container.appendChild(document.createTextNode(text.slice(idx + t.length)));
     }
+  }
+
+  function formatRealNextDue(isoStr, nowDate) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = nowDate instanceof Date ? nowDate : new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const hhmm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    const todayKey = StudyCore.getLocalDayKey(now);
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const tomorrowKey = StudyCore.getLocalDayKey(tomorrow);
+    const targetKey = StudyCore.getLocalDayKey(d);
+    if (targetKey === todayKey) return `今天 ${hhmm}`;
+    if (targetKey === tomorrowKey) return `明天 ${hhmm}`;
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${hhmm}`;
+  }
+
+  function pickNextFreshExample() {
+    const practiced = new Set((ensureTodayDailyProgress().practicedIds) || []);
+    const all = JP.CURATED_V02_EXAMPLES || [];
+    return all.find((e) => !practiced.has(e.materialId)) || all[0] || null;
   }
 
   async function renderReview() {
@@ -1988,7 +3399,7 @@
       return;
     }
 
-    // 组内 3 张完成收口态（允许退出或继续下一组，其余未练卡保持原到期状态）
+    // 组内完成与空态收口（每一种空状态都有真实依据和明确去处，绝不伪造“明天复习”）
     if (st.reviewSession.activeQueueIds.length === 0) {
       const cardBox = document.createElement('div');
       cardBox.className = 'review-card-shell';
@@ -2000,9 +3411,12 @@
       const act = document.createElement('div');
       act.className = 'v02-hero-actions';
 
+      const activeCardsCount = (st.studyState.cards || []).filter((c) => !c.archived).length;
+      const realDueLabel = q.nextDueAt ? formatRealNextDue(q.nextDueAt, now) : '';
+
       if (st.reviewSession.batchDone > 0 && q.totalEligible > 0) {
-        title.textContent = `本组 ${st.reviewSession.batchDone} 张已完成`;
-        desc.textContent = `目前还有 ${q.totalEligible} 张可练卡片（保持原到期状态，不强制清空）。`;
+        title.textContent = `本轮已完成 ${st.reviewSession.batchDone} 张`;
+        desc.textContent = `目前还有 ${q.totalEligible} 张可练卡片（保持原到期状态，不要求一次清空）。`;
         const contBtn = document.createElement('button');
         contBtn.type = 'button';
         contBtn.className = 'pill-btn is-coral';
@@ -2011,33 +3425,94 @@
           prepareReviewSession(true);
           renderReview();
         });
+        const listenBtn = document.createElement('button');
+        listenBtn.type = 'button';
+        listenBtn.className = 'pill-btn';
+        listenBtn.textContent = '继续精听';
+        listenBtn.addEventListener('click', () => {
+          st.reviewSession.batchDone = 0;
+          setMainView('listen');
+        });
         const homeBtn = document.createElement('button');
         homeBtn.type = 'button';
         homeBtn.className = 'pill-btn';
-        homeBtn.textContent = '先回首页';
+        homeBtn.textContent = '今天到这里';
         homeBtn.addEventListener('click', () => {
           st.reviewSession.batchDone = 0;
           setMainView('home');
         });
-        act.append(contBtn, homeBtn);
+        act.append(contBtn, listenBtn, homeBtn);
+      } else if (st.reviewSession.batchDone > 0 && q.totalEligible === 0) {
+        title.textContent = `本轮 ${st.reviewSession.batchDone} 张盲听已完成`;
+        if (realDueLabel) {
+          desc.textContent = `下一张到期时间为 ${realDueLabel}（共 ${q.futureCardsCount} 张排在后续时间）。${q.newTotalCount > 0 ? `另有 ${q.newTotalCount} 张已加入复习、等待首次练习。` : ''}`;
+        } else if (q.newTotalCount > 0) {
+          desc.textContent = `今日新卡配额已达上限（${q.todayNewLearned}/${q.dailyNewLimit}），还有 ${q.newTotalCount} 张已加入复习、等待首次练习。`;
+        } else {
+          desc.textContent = '当前待练卡片都已处理完毕，可以继续去精听新句，或今天先到这里。';
+        }
+        const listenBtn = document.createElement('button');
+        listenBtn.type = 'button';
+        listenBtn.className = 'pill-btn is-coral';
+        listenBtn.textContent = '继续精听';
+        listenBtn.addEventListener('click', () => {
+          st.reviewSession.batchDone = 0;
+          setMainView('listen');
+        });
+        const homeBtn = document.createElement('button');
+        homeBtn.type = 'button';
+        homeBtn.className = 'pill-btn';
+        homeBtn.textContent = '今天到这里';
+        homeBtn.addEventListener('click', () => {
+          st.reviewSession.batchDone = 0;
+          setMainView('home');
+        });
+        act.append(listenBtn, homeBtn);
       } else if (q.totalEligible === 0) {
-        title.textContent = (st.studyState.cards || []).length === 0
-          ? '还没有加入复习的盲听卡片'
-          : '当前没有到期卡片';
-        desc.textContent = (st.studyState.cards || []).length === 0
-          ? '去「精听」听一句喜欢的日语，点「选点加入复习」挑一个卡住你的词块或结构即可。'
-          : `还有 ${q.futureCardsCount} 张未到期卡片按 FSRS 排在后续日期；剩余未首学新卡 ${q.newTotalCount} 张（今日新卡配额 ${q.todayNewLearned}/${q.dailyNewLimit}）。`;
-        const goListen = document.createElement('button');
-        goListen.type = 'button';
-        goListen.className = 'pill-btn is-coral';
-        goListen.textContent = '去精听选句';
-        goListen.addEventListener('click', () => setMainView('listen'));
-        const goHome = document.createElement('button');
-        goHome.type = 'button';
-        goHome.className = 'pill-btn';
-        goHome.textContent = '返回首页';
-        goHome.addEventListener('click', () => setMainView('home'));
-        act.append(goListen, goHome);
+        if (activeCardsCount === 0) {
+          title.textContent = '还没有盲听复习卡';
+          desc.textContent = '先听一句原声、弄懂卡住你的表达，再决定要不要收进盲听复习。';
+          const tryOneBtn = document.createElement('button');
+          tryOneBtn.id = 'btn-review-empty-guided';
+          tryOneBtn.type = 'button';
+          tryOneBtn.className = 'pill-btn is-coral';
+          tryOneBtn.textContent = '试着学一句';
+          tryOneBtn.addEventListener('click', () => startGuidedPractice('guided_teru_3', 0, { markOnboarded: true }));
+          const freeBtn = document.createElement('button');
+          freeBtn.type = 'button';
+          freeBtn.className = 'pill-btn';
+          freeBtn.textContent = '去自己精听';
+          freeBtn.addEventListener('click', () => {
+            st.v02Prefs.studyMode = 'free';
+            saveV02Prefs();
+            setMainView('listen');
+          });
+          act.append(tryOneBtn, freeBtn);
+        } else {
+          title.textContent = '当前没有到期卡片';
+          if (realDueLabel) {
+            desc.textContent = `下一张到期时间为 ${realDueLabel}（共 ${q.futureCardsCount} 张未到期卡片按 FSRS 排在后续时间）。${q.newTotalCount > 0 ? `另有 ${q.newTotalCount} 张新卡等待后续练习（今日配额 ${q.todayNewLearned}/${q.dailyNewLimit}）。` : ''}`;
+          } else if (q.newTotalCount > 0) {
+            desc.textContent = `今日新卡配额已用完（${q.todayNewLearned}/${q.dailyNewLimit}），还有 ${q.newTotalCount} 张已加入复习、等待首次练习的卡片。`;
+          } else {
+            desc.textContent = '当前没有可练卡片，可以去学一句新的原声。';
+          }
+          const learnNewBtn = document.createElement('button');
+          learnNewBtn.type = 'button';
+          learnNewBtn.className = 'pill-btn is-coral';
+          learnNewBtn.textContent = '学一句新的';
+          learnNewBtn.addEventListener('click', () => {
+            const fresh = pickNextFreshExample();
+            if (fresh) openExampleInStudy(fresh, false);
+            else startGuidedPractice('guided_teru_3', 0, { markOnboarded: true });
+          });
+          const goHome = document.createElement('button');
+          goHome.type = 'button';
+          goHome.className = 'pill-btn';
+          goHome.textContent = '返回首页';
+          goHome.addEventListener('click', () => setMainView('home'));
+          act.append(learnNewBtn, goHome);
+        }
       } else {
         prepareReviewSession(true);
         renderReview();
@@ -2200,11 +3675,12 @@
       backToStageBtn.className = 'mini-pill';
       backToStageBtn.textContent = '回到原素材精听跟读';
       backToStageBtn.addEventListener('click', () => {
+        st.labReturnContext = { view: 'review', label: '回到盲听复习' };
         const sc = (st.studyState.scenes || []).find((s) => s.sceneId === card.sceneId);
         if (sc) openSceneInListenStage(sc, false);
         else {
           const ex = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.sceneId === card.sceneId);
-          if (ex) openCuratedExampleInStage(ex, false);
+          if (ex) openLabFromOrigin(ex, { view: 'review', label: '回到盲听复习' });
           else toast('原素材已移除，但卡片仍保留在复习中');
         }
       });
@@ -2444,8 +3920,11 @@
         const stageBtn = document.createElement('button');
         stageBtn.type = 'button';
         stageBtn.className = 'mini-pill';
-        stageBtn.textContent = '送回精听';
-        stageBtn.addEventListener('click', () => openSceneInListenStage(sc, false));
+        stageBtn.textContent = '送回跟读';
+        stageBtn.addEventListener('click', () => {
+          st.labReturnContext = { view: 'library', libSubTab: 'collection', label: '回到我的收藏' };
+          openSceneInListenStage(sc, false);
+        });
 
         const enrollBtn = document.createElement('button');
         enrollBtn.type = 'button';
@@ -2593,7 +4072,7 @@
         const isDue = !isNew && dueDate.getTime() <= nowMs;
         dueBadge.className = 'storage-badge ' + (isDue ? 'is-warn' : 'is-ok');
         dueBadge.textContent = isNew
-          ? '新卡（待首学）'
+          ? '已加入复习，等待首次练习'
           : (isDue ? '已到期' : `下次复习：${dueDate.toLocaleDateString()} ${dueDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
         left.append(targetTag, dueBadge);
 
@@ -3914,20 +5393,84 @@
       syncAllSubscriptions(true);
     }
 
+    // 恢复自由精听轻量状态（不复制音频、不自动开麦）
+    if (st.v02Prefs.freeStudyState) {
+      st.studyLevel = st.v02Prefs.freeStudyState.level || 'all';
+      st.studySelectedId = st.v02Prefs.freeStudyState.selectedId || '';
+      st.studyBlind = !!st.v02Prefs.freeStudyState.blind;
+      st.studyLoop = !!st.v02Prefs.freeStudyState.loop;
+      st.studyRate = st.v02Prefs.freeStudyState.rate || 1.0;
+    }
+
     // 监听网络切换实时更新首页提示
     window.addEventListener('online', () => { st.env.online = true; if (st.mainView === 'home') renderHome(); });
     window.addEventListener('offline', () => { st.env.online = false; if (st.mainView === 'home') renderHome(); });
 
-    setMainView('home');
+    // 首次打开直接进入「带我学一句」第一步；老用户记住上次选择，不重复进引导
+    const hasHistory = !!(
+      st.v02Prefs.onboarded ||
+      st.v02Prefs.lastSession ||
+      (st.studyState.cards && st.studyState.cards.length > 0) ||
+      (st.studyState.scenes && st.studyState.scenes.length > 0) ||
+      (st.studyState.reviewLogs && st.studyState.reviewLogs.length > 0)
+    );
+    if (!hasHistory && getGuidedSets().length > 0) {
+      st.v02Prefs.studyMode = 'guided';
+      st.v02Prefs.guidedSession = createFreshGuidedSession('guided_teru_3', 0);
+      saveV02Prefs();
+      setMainView('listen');
+    } else {
+      if (!st.v02Prefs.onboarded) {
+        st.v02Prefs.onboarded = true;
+        saveV02Prefs();
+      }
+      setMainView('home');
+    }
   }
 
   // ==================== 事件绑定 ====================
   [el.desktopMainNav, el.mobileBottomNav].forEach((nav) => {
     if (!nav) return;
     nav.querySelectorAll('[data-nav]').forEach((btn) => {
-      btn.addEventListener('click', () => setMainView(btn.getAttribute('data-nav')));
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-nav');
+        if (target !== 'listen' && !st.v02Prefs.onboarded) {
+          st.v02Prefs.onboarded = true;
+          saveV02Prefs();
+        }
+        setMainView(target);
+      });
     });
   });
+
+  if (el.studyModeSeg) {
+    el.studyModeSeg.querySelectorAll('[data-study-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => setStudyMode(btn.getAttribute('data-study-mode')));
+    });
+  }
+
+  if (el.btnGuidedExitHome) {
+    el.btnGuidedExitHome.addEventListener('click', exitGuidedToHome);
+  }
+
+  if (el.btnHomeResumeGuided) {
+    el.btnHomeResumeGuided.addEventListener('click', () => {
+      st.v02Prefs.studyMode = 'guided';
+      saveV02Prefs();
+      setMainView('listen');
+    });
+  }
+
+  if (el.btnHomeStartGuided) {
+    el.btnHomeStartGuided.addEventListener('click', () => {
+      const gs = st.v02Prefs.guidedSession;
+      const canResume = !!(gs && gs.inProgress && gs.step !== 'summary');
+      startGuidedPractice(canResume ? gs.setId : 'guided_teru_3', canResume ? gs.index : 0, {
+        reset: !canResume,
+        markOnboarded: true,
+      });
+    });
+  }
 
   el.btnHomePrimary.addEventListener('click', () => {
     const act = el.btnHomePrimary.dataset.action;
@@ -3959,6 +5502,7 @@
         const filtered = getFilteredStudyExamples();
         st.studySelectedId = filtered[0] ? filtered[0].materialId : '';
         st.studyBlindRevealed = false;
+        persistFreeStudyState();
         renderStudyView();
       });
     });
@@ -3988,6 +5532,7 @@
       const prev = list[(curIdx - 1 + list.length) % list.length];
       st.studySelectedId = prev.materialId;
       st.studyBlindRevealed = false;
+      persistFreeStudyState();
       recordStudySession(prev);
       renderStudyView();
     });
@@ -4004,6 +5549,7 @@
       const next = list[(curIdx + 1) % list.length];
       st.studySelectedId = next.materialId;
       st.studyBlindRevealed = false;
+      persistFreeStudyState();
       recordStudySession(next);
       renderStudyView();
     });
@@ -4069,6 +5615,7 @@
     el.btnStudyToggleBlind.addEventListener('click', () => {
       st.studyBlind = !st.studyBlind;
       st.studyBlindRevealed = false;
+      persistFreeStudyState();
       renderStudyView();
     });
   }
@@ -4087,6 +5634,7 @@
   if (el.btnStudySlow) {
     el.btnStudySlow.addEventListener('click', () => {
       st.studyRate = st.studyRate < 1 ? 1.0 : 0.75;
+      persistFreeStudyState();
       playStudyExampleAudio(st.studyRate);
     });
   }
@@ -4095,6 +5643,7 @@
     el.btnStudyLoop.addEventListener('click', () => {
       st.studyLoop = !st.studyLoop;
       if (activeAudioPlayer) activeAudioPlayer.loop = st.studyLoop;
+      persistFreeStudyState();
       renderStudyView();
     });
   }
@@ -4110,19 +5659,29 @@
   const openLabWithCurrentStudy = () => {
     if (st.mainView === 'listen') {
       const ex = getActiveStudyExample();
-      if (ex) { openCuratedExampleInLab(ex, false); return; }
+      if (ex) {
+        openLabFromOrigin(ex, {
+          view: 'listen',
+          studyMode: 'free',
+          level: st.studyLevel,
+          materialId: ex.materialId,
+          label: '回到刚才那一句',
+        });
+        return;
+      }
     }
     const recent = resolveRecentHomeTarget(st.v02Prefs.lastSession, JP.CURATED_V02_EXAMPLES || []);
     if (recent && recent.matchedEx) {
-      openCuratedExampleInLab(recent.matchedEx, false);
+      openLabFromOrigin(recent.matchedEx, { view: st.mainView, label: '回到刚才页面' });
       return;
     }
     if (recent && recent.matchedScene) {
+      st.labReturnContext = { view: st.mainView, label: '回到刚才页面' };
       openSceneInListenStage(recent.matchedScene, false);
       return;
     }
     const fallbackEx = getActiveStudyExample() || (JP.CURATED_V02_EXAMPLES && JP.CURATED_V02_EXAMPLES[0]);
-    if (fallbackEx) openCuratedExampleInLab(fallbackEx, false);
+    if (fallbackEx) openLabFromOrigin(fallbackEx, { view: 'listen', studyMode: st.v02Prefs.studyMode, label: '回到精听' });
     else setMainView('lab');
   };
   if (el.btnStudyOpenLab) el.btnStudyOpenLab.addEventListener('click', openLabWithCurrentStudy);
@@ -4138,7 +5697,7 @@
   if (el.btnStudyImportMedia) {
     el.btnStudyImportMedia.addEventListener('click', openImportGuideModal);
   }
-  if (el.btnLabBackStudy) el.btnLabBackStudy.addEventListener('click', () => setMainView('listen'));
+  if (el.btnLabBackStudy) el.btnLabBackStudy.addEventListener('click', returnFromLab);
   if (el.btnToolsOpenLab) el.btnToolsOpenLab.addEventListener('click', openLabWithCurrentStudy);
   if (el.btnQuickLookup) {
     el.btnQuickLookup.addEventListener('click', () => {
