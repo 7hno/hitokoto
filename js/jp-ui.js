@@ -877,7 +877,7 @@
   const ICON_PLAY_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
   const ICON_PAUSE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
   const ICON_HEADPHONE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3Z"/></svg>';
-  const ICON_GUIDED_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12c2.5-6 5.5-6 8 0s5.5 6 8 0 2.5-4 4-4"/><path d="M2 16c2.5-4 5.5-4 8 0s5.5 4 8 0" opacity="0.55"/></svg>';
+  const ICON_GUIDED_SVG = '<svg width="16" height="16" viewBox="0 0 120 120" fill="none" aria-hidden="true"><circle cx="60" cy="23.5" r="7.4" fill="currentColor"/><path d="M 21 48.5 C 37 38, 56 37.5, 69.5 45.5 C 80.5 51.5, 89.5 49.5, 99 42" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><path d="M 37 93 L 37 62 L 64 62" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M 83 68 L 83 98 L 56 98" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   function getCurrentHomeExample() {
     const list = JP.CURATED_V02_EXAMPLES || [];

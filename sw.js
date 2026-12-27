@@ -1,7 +1,7 @@
 /**
  * ひとこと（Hitokoto）：Service Worker 离线缓存（联网优先刷新，断网秒回缓存）
  */
-const CACHE_NAME = 'shadow-pitch-lab-v30';
+const CACHE_NAME = 'shadow-pitch-lab-v31';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -20,6 +20,8 @@ const CORE_ASSETS = [
   './js/study-store.js',
   './js/app.js',
   './js/jp-ui.js',
+  './icons/icon.svg',
+  './icons/favicon.svg',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png',

@@ -172,6 +172,8 @@ button, input, select, textarea {
 }
 
 .brand-mark svg { color: var(--accent); }
+.brand-mark-dot { fill: #C84B36; }
+[data-theme="dark"] .brand-mark-dot { fill: #E06E5B; }
 
 .glass-select {
   height: 32px;
