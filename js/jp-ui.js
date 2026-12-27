@@ -68,6 +68,7 @@
       activeQueueIds: [],
       batchLimit: StudyCore.DEFAULT_BATCH_SIZE,
       batchDone: 0,
+      skippedCount: 0,
       flipped: false,
       submitting: false,
       currentRequestId: '',
@@ -496,6 +497,7 @@
     homeResumeGuidedText: document.getElementById('home-resume-guided-text'),
     btnHomeDueBanner: document.getElementById('btn-home-due-banner'),
     homeDueBannerText: document.getElementById('home-due-banner-text'),
+    homeDueBannerCta: document.getElementById('home-due-banner-cta'),
     homeContextTag: document.getElementById('home-context-tag'),
     homeContextIndex: document.getElementById('home-context-index'),
     homeSourceLink: document.getElementById('home-source-link'),
@@ -518,7 +520,9 @@
     homePrimaryIcon: document.getElementById('home-primary-icon'),
     homePrimaryLabel: document.getElementById('home-primary-label'),
     btnHomeGoListen: document.getElementById('btn-home-go-listen'),
-    btnHomeStartGuided: document.getElementById('btn-home-start-guided'),
+    homeSecondaryIcon: document.getElementById('home-secondary-icon'),
+    homeSecondaryLabel: document.getElementById('home-secondary-label'),
+    btnHomeFreeStudy: document.getElementById('btn-home-free-study'),
     btnHomeNextExample: document.getElementById('btn-home-next-example'),
     btnHomeResume: document.getElementById('btn-home-resume'),
     btnHomeImport: document.getElementById('btn-home-import'),
@@ -700,7 +704,8 @@
       dailyNewLimit: st.v02Prefs.dailyNewLimit,
       batchSize: StudyCore.DEFAULT_BATCH_SIZE,
     });
-    const count = q.totalEligible;
+    // 角标只数真正已到期的复习卡，避免与“到期 0 / 新卡待首学”口径冲突
+    const count = q.dueCount;
     [el.navDueDesktop, el.navDueMobile].forEach((b) => {
       if (!b) return;
       if (count > 0) {
@@ -765,6 +770,9 @@
         requestAnimationFrame(() => window.ShadowAppBridge.redraw());
       }
     } else if (nextView === 'review') {
+      if (st.reviewSession.activeQueueIds.length === 0 && st.reviewSession.skippedCount > 0) {
+        st.reviewSession.skippedCount = 0;
+      }
       prepareReviewSession(false);
       renderReview();
     } else if (nextView === 'library') {
@@ -801,6 +809,7 @@
   const ICON_PLAY_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
   const ICON_PAUSE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
   const ICON_HEADPHONE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3Z"/></svg>';
+  const ICON_GUIDED_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12c2.5-6 5.5-6 8 0s5.5 6 8 0 2.5-4 4-4"/><path d="M2 16c2.5-4 5.5-4 8 0s5.5 4 8 0" opacity="0.55"/></svg>';
 
   function getCurrentHomeExample() {
     const list = JP.CURATED_V02_EXAMPLES || [];
@@ -1018,43 +1027,63 @@
       }
     }
 
-    // 决定首页三种清晰视图：1) 有到期盲听卡  2) 暂无到期但有有效上次精听记录（未主动换句） 3) 首次打开或浏览示例
-    const hasDueReady = model.mode === 'due_ready';
-    const showDue = hasDueReady && !st.homeBrowseExample;
+    // 首页入口层级：只有存在真正到期卡（dueCount > 0）时才以盲听为主；首次打开或无到期卡时以「带我学一句」为主按钮，盲听降次选
+    const gs = st.v02Prefs.guidedSession;
+    const hasUnfinishedGuided = !!(gs && gs.inProgress && gs.step !== 'summary' && getGuidedSetById(gs.setId));
+    const hasRealDue = model.queueInfo.dueCount > 0;
+    const hasNewPending = model.queueInfo.dueCount === 0 && model.queueInfo.newAvailableCount > 0;
+    const showDue = hasRealDue && !st.homeBrowseExample;
     const recentTarget = !showDue && model.hasRecent && !st.homeBrowseExample
       ? resolveRecentHomeTarget(model.lastSession, examples)
       : null;
     const showRecent = !!recentTarget;
 
-    // 正在浏览例句但今日仍有待练卡片时，顶部常驻轻盈的一键「今日盲听」入口条
+    // 次级盲听条：正在浏览例句但有到期卡，或无到期卡但有待首学新卡时轻盈提示，绝不抢占主按钮
     if (el.btnHomeDueBanner) {
-      if (hasDueReady && !showDue) {
+      if (hasRealDue && !showDue) {
         el.btnHomeDueBanner.hidden = false;
         if (el.homeDueBannerText) {
-          el.homeDueBannerText.textContent = `今日盲听：还有 ${model.queueInfo.totalEligible} 句待练（到期 ${model.queueInfo.dueCount} / 新卡 ${model.queueInfo.newAvailableCount}）`;
+          el.homeDueBannerText.textContent = `今日到期盲听：${model.queueInfo.dueCount} 张待复习`;
         }
+        if (el.homeDueBannerCta) el.homeDueBannerCta.textContent = '开始三分钟盲听';
+      } else if (hasNewPending) {
+        el.btnHomeDueBanner.hidden = false;
+        if (el.homeDueBannerText) {
+          el.homeDueBannerText.textContent = `新卡待首学：已加入 ${model.queueInfo.newAvailableCount} 张盲听卡片`;
+        }
+        if (el.homeDueBannerCta) el.homeDueBannerCta.textContent = '去盲听试一试';
       } else {
         el.btnHomeDueBanner.hidden = true;
       }
     }
 
+    const setHomeSecondaryBtn = (action, iconHtml, labelText) => {
+      el.btnHomeGoListen.hidden = false;
+      el.btnHomeGoListen.dataset.action = action;
+      if (el.homeSecondaryIcon) el.homeSecondaryIcon.innerHTML = iconHtml || '';
+      if (el.homeSecondaryLabel) el.homeSecondaryLabel.textContent = labelText;
+      else el.btnHomeGoListen.textContent = labelText;
+    };
+
     if (showDue) {
       const batchN = model.queueInfo.batchCards.length;
-      el.homeContextTag.textContent = '今日盲听';
-      el.homeContextIndex.textContent = `到期 ${model.queueInfo.dueCount} / 新卡 ${model.queueInfo.newAvailableCount}`;
+      el.homeContextTag.textContent = '今日到期盲听';
+      el.homeContextIndex.textContent = model.queueInfo.newAvailableCount > 0
+        ? `到期 ${model.queueInfo.dueCount} 张 / 待首学 ${model.queueInfo.newAvailableCount}`
+        : `到期 ${model.queueInfo.dueCount} 张`;
       if (el.homeSourceLink) el.homeSourceLink.hidden = true;
 
       el.homeJaWrap.hidden = true;
       el.homeDetailsArea.hidden = true;
       el.homeDueWrap.hidden = false;
-      el.homeDueTitle.textContent = `今日盲听（${model.queueInfo.totalEligible} 句待练），先练 ${batchN} 句`;
-      el.homeDueSub.textContent = `约 3 分钟即可完成一组，不要求一次清空，点一下就能开始。`;
+      el.homeDueTitle.textContent = `今日到期 ${model.queueInfo.dueCount} 句，先练 ${batchN} 句`;
+      el.homeDueSub.textContent = '约 3 分钟即可完成一组，不要求一次清空；想学新句也可以直接点右侧「带我学一句」。';
 
       el.btnHomePrimary.dataset.action = 'start_review';
       el.homePrimaryIcon.innerHTML = ICON_HEADPHONE_SVG;
       el.homePrimaryLabel.textContent = '开始三分钟盲听';
 
-      el.btnHomeGoListen.hidden = true;
+      setHomeSecondaryBtn('start_guided', ICON_GUIDED_SVG, hasUnfinishedGuided ? '继续带我学' : '带我学一句');
       el.btnHomeNextExample.hidden = false;
       el.btnHomeNextExample.textContent = '先看一句例句';
       el.btnHomeResume.hidden = !resolveRecentHomeTarget(model.lastSession, examples);
@@ -1081,13 +1110,12 @@
       const recentChunks = (matchedEx && matchedEx.chunks) || [];
       renderHomeDetails(recentZh, recentChunks, matchedEx);
 
-      // 首屏直接提供原地播放键 + 进入精听，避免多跳一步才能听原声
-      el.btnHomePrimary.dataset.action = 'play_home_recent';
-      el.homePrimaryIcon.innerHTML = st.homePlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
-      el.homePrimaryLabel.textContent = st.homePlaying ? '暂停播放' : '播放这句';
+      // 无到期卡时以「带我学一句」为主按钮，右侧保留原地播放键（不跳页即可听声）
+      el.btnHomePrimary.dataset.action = 'start_guided';
+      el.homePrimaryIcon.innerHTML = ICON_GUIDED_SVG;
+      el.homePrimaryLabel.textContent = hasUnfinishedGuided ? '继续带我学' : '带我学一句';
 
-      el.btnHomeGoListen.hidden = false;
-      el.btnHomeGoListen.textContent = '进入精听';
+      setHomeSecondaryBtn('play_home_recent', st.homePlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG, st.homePlaying ? '暂停播放' : '播放这句');
       el.btnHomeNextExample.hidden = false;
       el.btnHomeNextExample.textContent = '换一句';
       el.btnHomeResume.hidden = true;
@@ -1111,12 +1139,12 @@
       // 译文与词解按需展开（默认收起）
       renderHomeDetails(curEx.zh, curEx.chunks || [], curEx);
 
-      el.btnHomePrimary.dataset.action = 'play_home_example';
-      el.homePrimaryIcon.innerHTML = st.homePlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG;
-      el.homePrimaryLabel.textContent = st.homePlaying ? '暂停播放' : '播放这句';
+      // 首次打开或无到期卡时，「带我学一句」做主按钮，右侧原地播放这句
+      el.btnHomePrimary.dataset.action = 'start_guided';
+      el.homePrimaryIcon.innerHTML = ICON_GUIDED_SVG;
+      el.homePrimaryLabel.textContent = hasUnfinishedGuided ? '继续带我学' : '带我学一句';
 
-      el.btnHomeGoListen.hidden = false;
-      el.btnHomeGoListen.textContent = '进入精听';
+      setHomeSecondaryBtn('play_home_example', st.homePlaying ? ICON_PAUSE_SVG : ICON_PLAY_SVG, st.homePlaying ? '暂停播放' : '播放这句');
       el.btnHomeNextExample.hidden = false;
       el.btnHomeNextExample.textContent = '换一句';
       el.btnHomeResume.hidden = !resolveRecentHomeTarget(model.lastSession, examples);
@@ -1738,12 +1766,19 @@
 
       const replayList = document.createElement('div');
       replayList.className = 'guided-replay-list';
+      const activeCardList = (st.studyState.cards || []).filter((c) => !c.archived);
+      const activeCardIdSet = new Set(activeCardList.map((c) => c.cardId));
+      const activeCardJpSet = new Set(activeCardList.map((c) => c.sentenceJp).filter(Boolean));
       setObj.materialIds.forEach((matId, idx) => {
         const itemEx = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.materialId === matId);
         if (!itemEx) return;
         const rec = gs.results && gs.results[matId];
+        const cardAddedHere = !!(rec && rec.cardAddedId && activeCardIdSet.has(rec.cardAddedId));
+        const hasCardForItem = cardAddedHere || (!!rec && rec.relistenRating === 'still_fuzzy' && activeCardJpSet.has(itemEx.jp));
         let statusText = '本轮未练';
-        if (rec) {
+        if (hasCardForItem) {
+          statusText = rec && rec.breakthrough ? '听懂并已加入复习' : '已加入复习';
+        } else if (rec) {
           if (rec.breakthrough) statusText = '撤提示后听懂';
           else if (rec.firstRating === 'understood') statusText = '本来就听懂';
           else if (rec.relistenRating === 'still_fuzzy') statusText = '暂先放下';
@@ -1784,13 +1819,20 @@
       nextSetBtn.addEventListener('click', () => startGuidedPractice(nextSet.id, 0, { reset: true, markOnboarded: true }));
       primaryRow.appendChild(nextSetBtn);
 
-      if (qDue.totalEligible > 0) {
+      if (qDue.dueCount > 0) {
         const revBtn = document.createElement('button');
         revBtn.type = 'button';
         revBtn.className = 'home-outline-btn';
-        revBtn.textContent = `去盲听复习（${qDue.totalEligible} 张）`;
+        revBtn.textContent = `去盲听复习（到期 ${qDue.dueCount} 张）`;
         revBtn.addEventListener('click', () => setMainView('review'));
         primaryRow.appendChild(revBtn);
+      } else if (qDue.newAvailableCount > 0) {
+        const revNewBtn = document.createElement('button');
+        revNewBtn.type = 'button';
+        revNewBtn.className = 'home-outline-btn';
+        revNewBtn.textContent = `试练新卡（${qDue.newAvailableCount} 张）`;
+        revNewBtn.addEventListener('click', () => setMainView('review'));
+        primaryRow.appendChild(revNewBtn);
       }
 
       const secRow = document.createElement('div');
@@ -1822,12 +1864,15 @@
 
     // ===== 步骤 1：盲听 + 初次自评 =====
     if (gs.step === 'listen') {
+      const listenStage = document.createElement('div');
+      listenStage.className = 'guided-listen-stage';
+
       const lead = document.createElement('p');
       lead.className = 'guided-lead-copy';
       lead.textContent = '先不看字，点下面播放听一遍原声，凭耳朵判断听懂了多少。';
 
       const audioRow = document.createElement('div');
-      audioRow.className = 'guided-audio-row';
+      audioRow.className = 'guided-listen-controls';
 
       const playBtn = document.createElement('button');
       playBtn.id = 'btn-guided-play';
@@ -1848,6 +1893,23 @@
       slowBtn.textContent = '0.75× 慢播';
       slowBtn.addEventListener('click', () => playGuidedAudio(ex, 0.75));
       audioRow.append(playBtn, slowBtn);
+      listenStage.append(lead, audioRow);
+
+      if (st.guidedPlaying) {
+        const wave = document.createElement('div');
+        wave.className = 'guided-wave-status';
+        wave.innerHTML = '<span class="guided-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>正在播放原声</span>';
+        listenStage.appendChild(wave);
+      }
+
+      if (setObj.groupTheme) {
+        const grpNote = document.createElement('p');
+        grpNote.className = 'guided-group-banner';
+        grpNote.textContent = setObj.groupTheme;
+        el.guidedCard.append(topRow, grpNote, listenStage);
+      } else {
+        el.guidedCard.append(topRow, listenStage);
+      }
 
       const qBlock = document.createElement('div');
       qBlock.className = 'guided-question-block';
@@ -1914,7 +1976,7 @@
       });
       secRow.append(skipBtn, finishBtn);
 
-      el.guidedCard.append(topRow, lead, audioRow, qBlock, secRow);
+      el.guidedCard.append(qBlock, secRow);
       return;
     }
 
@@ -1991,14 +2053,12 @@
 
         const bridgeTxt = setObj.stepBridges && setObj.stepBridges[ex.materialId];
         if (bridgeTxt) {
-          const det = document.createElement('details');
-          det.className = 'guided-extra-details';
-          const sum = document.createElement('summary');
-          sum.textContent = '这一句和同组句子的联系';
-          const p = document.createElement('p');
-          p.textContent = bridgeTxt;
-          det.append(sum, p);
-          focusBox.appendChild(det);
+          const bridgeEl = document.createElement('p');
+          bridgeEl.className = 'guided-bridge-note';
+          const lbl = document.createElement('strong');
+          lbl.textContent = '同组联系：';
+          bridgeEl.append(lbl, document.createTextNode(bridgeTxt));
+          focusBox.appendChild(bridgeEl);
         }
 
         const otherChunks = (ex.chunks || []).filter((c) => c.id !== focusChunk.id);
@@ -2007,6 +2067,7 @@
           detOther.className = 'guided-extra-details';
           const sumOther = document.createElement('summary');
           sumOther.textContent = `查看本句其他词块（${otherChunks.length} 个）`;
+          detOther.appendChild(sumOther);
           otherChunks.forEach((oc) => {
             const p = document.createElement('p');
             p.textContent = `${oc.text}（${oc.reading || ''}）：${oc.meaning || ''}`;
@@ -2121,12 +2182,15 @@
 
     // ===== 步骤 3：遮住全部提示，再听一次验证耳朵是否抓住了 =====
     if (gs.step === 'relisten') {
+      const listenStage = document.createElement('div');
+      listenStage.className = 'guided-listen-stage';
+
       const lead = document.createElement('p');
       lead.className = 'guided-lead-copy';
       lead.textContent = '现在已遮住原文、译文和词解，再听一遍原声。';
 
       const audioRow = document.createElement('div');
-      audioRow.className = 'guided-audio-row';
+      audioRow.className = 'guided-listen-controls';
 
       const playBtn = document.createElement('button');
       playBtn.id = 'btn-guided-play';
@@ -2145,11 +2209,22 @@
       slowBtn.className = 'home-outline-btn';
       slowBtn.textContent = '0.75× 慢播';
       slowBtn.addEventListener('click', () => playGuidedAudio(ex, 0.75));
+      audioRow.append(playBtn, slowBtn);
+      listenStage.append(lead, audioRow);
 
+      if (st.guidedPlaying) {
+        const wave = document.createElement('div');
+        wave.className = 'guided-wave-status';
+        wave.innerHTML = '<span class="guided-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>正在播放原声</span>';
+        listenStage.appendChild(wave);
+      }
+
+      const peekRow = document.createElement('div');
+      peekRow.className = 'guided-peek-row';
       const peekBtn = document.createElement('button');
       peekBtn.type = 'button';
-      peekBtn.className = 'home-assist-btn';
-      peekBtn.textContent = st.guidedPeekOpen ? '重新遮住' : '偷看一眼';
+      peekBtn.className = 'home-link-btn';
+      peekBtn.textContent = st.guidedPeekOpen ? '重新遮住原文' : '实在没听清？偷看一眼';
       peekBtn.addEventListener('click', () => {
         st.guidedPeekOpen = !st.guidedPeekOpen;
         if (st.guidedPeekOpen) {
@@ -2158,9 +2233,9 @@
         }
         renderGuidedStage();
       });
-      audioRow.append(playBtn, slowBtn, peekBtn);
+      peekRow.appendChild(peekBtn);
 
-      el.guidedCard.append(topRow, lead, audioRow);
+      el.guidedCard.append(topRow, listenStage, peekRow);
 
       if (st.guidedPeekOpen) {
         const peekBox = document.createElement('div');
@@ -3240,12 +3315,13 @@
     });
     if (forceNextBatch) {
       st.reviewSession.batchDone = 0;
+      st.reviewSession.skippedCount = 0;
       st.reviewSession.activeQueueIds = q.batchCards.map((c) => c.cardId);
     } else {
       // 仅保留仍在可练队列中的卡片，空则拉取新一批（最多 3 张，不提前拉未到期卡）
       const eligibleSet = new Set(q.queue.map((c) => c.cardId));
       st.reviewSession.activeQueueIds = st.reviewSession.activeQueueIds.filter((id) => eligibleSet.has(id));
-      if (st.reviewSession.activeQueueIds.length === 0 && st.reviewSession.batchDone === 0) {
+      if (st.reviewSession.activeQueueIds.length === 0 && st.reviewSession.batchDone === 0 && st.reviewSession.skippedCount === 0) {
         st.reviewSession.activeQueueIds = q.batchCards.map((c) => c.cardId);
       }
     }
@@ -3331,7 +3407,7 @@
     });
 
     el.inputDailyNewLimit.value = String(st.v02Prefs.dailyNewLimit);
-    el.reviewQueuePill.textContent = `到期 ${q.dueCount} / 今日新卡 ${q.todayNewLearned}/${q.dailyNewLimit}`;
+    el.reviewQueuePill.textContent = `到期 ${q.dueCount} 张 / 待首学新卡 ${q.newAvailableCount} 张`;
 
     const undoable = getLastUndoableLog();
     el.btnReviewUndo.disabled = !undoable;
@@ -3413,8 +3489,67 @@
 
       const activeCardsCount = (st.studyState.cards || []).filter((c) => !c.archived).length;
       const realDueLabel = q.nextDueAt ? formatRealNextDue(q.nextDueAt, now) : '';
+      const skippedN = st.reviewSession.skippedCount || 0;
 
-      if (st.reviewSession.batchDone > 0 && q.totalEligible > 0) {
+      if (skippedN > 0 && st.reviewSession.batchDone === 0) {
+        title.textContent = `本轮已结束（跳过 ${skippedN} 张）`;
+        desc.textContent = '跳过的卡片未评分、保持原到期状态，本轮不再重复出现。你可以先去精听，或重来这一轮。';
+        const listenBtn = document.createElement('button');
+        listenBtn.type = 'button';
+        listenBtn.className = 'pill-btn is-coral';
+        listenBtn.textContent = '继续精听';
+        listenBtn.addEventListener('click', () => {
+          st.reviewSession.skippedCount = 0;
+          setMainView('listen');
+        });
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'pill-btn';
+        retryBtn.textContent = '重来本轮';
+        retryBtn.addEventListener('click', () => {
+          prepareReviewSession(true);
+          renderReview();
+        });
+        const homeBtn = document.createElement('button');
+        homeBtn.type = 'button';
+        homeBtn.className = 'pill-btn';
+        homeBtn.textContent = '今天到这里';
+        homeBtn.addEventListener('click', () => {
+          st.reviewSession.skippedCount = 0;
+          setMainView('home');
+        });
+        act.append(listenBtn, retryBtn, homeBtn);
+      } else if (st.reviewSession.batchDone > 0 && skippedN > 0) {
+        title.textContent = `本轮已完成 ${st.reviewSession.batchDone} 张，跳过 ${skippedN} 张`;
+        desc.textContent = `跳过的卡片保持原到期状态，本轮不再重复出现。${realDueLabel ? `下一张到期时间为 ${realDueLabel}。` : ''}`;
+        const listenBtn = document.createElement('button');
+        listenBtn.type = 'button';
+        listenBtn.className = 'pill-btn is-coral';
+        listenBtn.textContent = '继续精听';
+        listenBtn.addEventListener('click', () => {
+          st.reviewSession.batchDone = 0;
+          st.reviewSession.skippedCount = 0;
+          setMainView('listen');
+        });
+        const contBtn = document.createElement('button');
+        contBtn.type = 'button';
+        contBtn.className = 'pill-btn';
+        contBtn.textContent = '重练跳过卡片';
+        contBtn.addEventListener('click', () => {
+          prepareReviewSession(true);
+          renderReview();
+        });
+        const homeBtn = document.createElement('button');
+        homeBtn.type = 'button';
+        homeBtn.className = 'pill-btn';
+        homeBtn.textContent = '今天到这里';
+        homeBtn.addEventListener('click', () => {
+          st.reviewSession.batchDone = 0;
+          st.reviewSession.skippedCount = 0;
+          setMainView('home');
+        });
+        act.append(listenBtn, contBtn, homeBtn);
+      } else if (st.reviewSession.batchDone > 0 && q.totalEligible > 0) {
         title.textContent = `本轮已完成 ${st.reviewSession.batchDone} 张`;
         desc.textContent = `目前还有 ${q.totalEligible} 张可练卡片（保持原到期状态，不要求一次清空）。`;
         const contBtn = document.createElement('button');
@@ -3543,8 +3678,9 @@
     head.className = 'review-card-head';
     const progressSpan = document.createElement('span');
     progressSpan.className = 'mono-tag';
-    const batchTotal = st.reviewSession.batchDone + st.reviewSession.activeQueueIds.length;
-    progressSpan.textContent = `本组第 ${st.reviewSession.batchDone + 1} / ${batchTotal} 张`;
+    const handledCount = st.reviewSession.batchDone + (st.reviewSession.skippedCount || 0);
+    const batchTotal = handledCount + st.reviewSession.activeQueueIds.length;
+    progressSpan.textContent = `本轮第 ${handledCount + 1} / ${batchTotal} 张`;
     const typeSpan = document.createElement('span');
     typeSpan.className = 'origin-tag ' + (audioResolved ? 'is-human' : 'is-synth');
     typeSpan.textContent = audioResolved ? '盲听回忆' : '缺少音频';
@@ -3613,15 +3749,13 @@
       const skipBtn = document.createElement('button');
       skipBtn.type = 'button';
       skipBtn.className = 'pill-btn';
-      skipBtn.textContent = '跳过（不计分）';
+      skipBtn.textContent = '跳过本张（不计分）';
       skipBtn.addEventListener('click', () => {
-        const cur = st.reviewSession.activeQueueIds.shift();
-        if (st.reviewSession.activeQueueIds.length > 0 && cur) {
-          st.reviewSession.activeQueueIds.push(cur);
-        }
+        st.reviewSession.activeQueueIds.shift();
+        st.reviewSession.skippedCount = (st.reviewSession.skippedCount || 0) + 1;
         st.reviewSession.flipped = false;
         st.reviewSession.currentRequestId = StudyCore.createStableId('req');
-        toast('已跳过本张，不改变 FSRS 调度');
+        toast('已跳过本张（本轮不再出现，不改变复习排期）');
         renderReview();
       });
 
@@ -5461,29 +5595,53 @@
     });
   }
 
-  if (el.btnHomeStartGuided) {
-    el.btnHomeStartGuided.addEventListener('click', () => {
-      const gs = st.v02Prefs.guidedSession;
-      const canResume = !!(gs && gs.inProgress && gs.step !== 'summary');
-      startGuidedPractice(canResume ? gs.setId : 'guided_teru_3', canResume ? gs.index : 0, {
-        reset: !canResume,
-        markOnboarded: true,
-      });
+  function enterGuidedFromHome() {
+    const gs = st.v02Prefs.guidedSession;
+    const canResume = !!(gs && gs.inProgress && gs.step !== 'summary');
+    startGuidedPractice(canResume ? gs.setId : 'guided_teru_3', canResume ? gs.index : 0, {
+      reset: !canResume,
+      markOnboarded: true,
+    });
+  }
+
+  if (el.btnHomeFreeStudy) {
+    el.btnHomeFreeStudy.addEventListener('click', () => {
+      const recent = resolveRecentHomeTarget(st.v02Prefs.lastSession, JP.CURATED_V02_EXAMPLES || []);
+      if (!st.homeBrowseExample && recent) {
+        resumeLastListenSession();
+        return;
+      }
+      const ex = getCurrentHomeExample();
+      if (ex) openExampleInStudy(ex, false);
+      else {
+        st.v02Prefs.studyMode = 'free';
+        saveV02Prefs();
+        setMainView('listen');
+      }
     });
   }
 
   el.btnHomePrimary.addEventListener('click', () => {
     const act = el.btnHomePrimary.dataset.action;
     if (act === 'start_review') setMainView('review');
+    else if (act === 'start_guided') enterGuidedFromHome();
     else if (act === 'play_home_recent') toggleHomeRecentPlayback();
     else if (act === 'resume_listen') resumeLastListenSession();
     else toggleHomeExamplePlayback();
   });
 
   el.btnHomeGoListen.addEventListener('click', () => {
-    const act = el.btnHomePrimary.dataset.action;
+    const act = el.btnHomeGoListen.dataset.action;
+    if (act === 'start_guided') {
+      enterGuidedFromHome();
+      return;
+    }
     if (act === 'play_home_recent') {
-      resumeLastListenSession();
+      toggleHomeRecentPlayback();
+      return;
+    }
+    if (act === 'play_home_example') {
+      toggleHomeExamplePlayback();
       return;
     }
     const ex = getCurrentHomeExample();
@@ -5727,7 +5885,7 @@
   el.btnHomeNextExample.addEventListener('click', () => {
     stopLocalPlayer();
     st.homePlaying = false;
-    const wasExampleMode = el.btnHomePrimary.dataset.action === 'play_home_example';
+    const wasExampleMode = el.btnHomeGoListen.dataset.action === 'play_home_example';
     if (!wasExampleMode) {
       st.homeBrowseExample = true;
     } else {

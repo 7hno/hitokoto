@@ -115,7 +115,7 @@
           <span>查词</span>
         </button>
 
-        <button id="btn-open-sheet" type="button" class="icon-btn" title="素材、断句灵敏度与导出抽屉" aria-label="打开素材与设置抽屉">
+        <button id="btn-open-sheet" type="button" class="icon-btn listen-only-ctl" hidden title="素材、断句灵敏度与导出抽屉" aria-label="打开素材与设置抽屉">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>
         </button>
 
@@ -135,10 +135,10 @@
         <span class="home-due-banner-cta">回到刚才那一句</span>
       </button>
 
-      <!-- 有到期盲听卡且正在浏览例句时，顶部提供一键直达三分钟盲听入口 -->
+      <!-- 有到期盲听卡或待首学新卡时，顶部提供清晰的次级直达入口条 -->
       <button id="btn-home-due-banner" type="button" class="home-due-banner" hidden>
         <span id="home-due-banner-text" class="home-due-banner-text">今日盲听：有待练卡片</span>
-        <span class="home-due-banner-cta">开始三分钟盲听</span>
+        <span id="home-due-banner-cta" class="home-due-banner-cta">去盲听</span>
       </button>
 
       <article id="home-canvas" class="home-canvas">
@@ -188,13 +188,16 @@
           <div class="home-primary-row">
             <button id="btn-home-primary" type="button" class="home-primary-btn">
               <span id="home-primary-icon" class="home-primary-icon" aria-hidden="true"></span>
-              <span id="home-primary-label">播放这句</span>
+              <span id="home-primary-label">带我学一句</span>
             </button>
-            <button id="btn-home-go-listen" type="button" class="home-outline-btn">进入精听</button>
+            <button id="btn-home-go-listen" type="button" class="home-outline-btn">
+              <span id="home-secondary-icon" class="home-primary-icon" aria-hidden="true"></span>
+              <span id="home-secondary-label">播放这句</span>
+            </button>
           </div>
 
           <div class="home-secondary-row">
-            <button id="btn-home-start-guided" type="button" class="home-link-btn">带我学一句</button>
+            <button id="btn-home-free-study" type="button" class="home-link-btn">自己精听</button>
             <button id="btn-home-next-example" type="button" class="home-link-btn">换一句</button>
             <button id="btn-home-resume" type="button" class="home-link-btn" hidden>继续上次精听</button>
             <button id="btn-home-import" type="button" class="home-link-btn">导入素材</button>
@@ -233,7 +236,7 @@
           <button type="button" class="study-level-pill" data-level="advanced">口语结构 (15)</button>
           <button type="button" class="study-level-pill" data-level="supplement">补充 (2)</button>
         </div>
-        <button id="btn-study-open-lab" type="button" class="home-assist-btn">语调跟读与切句</button>
+        <button id="btn-study-open-lab" type="button" class="home-assist-btn">去跟读对比</button>
       </div>
 
       <!-- 顶部单句进度与快切条 -->
@@ -295,7 +298,7 @@
         <div class="study-footer-actions">
           <button id="btn-study-bookmark" type="button" class="home-outline-btn">收藏此句</button>
           <button id="btn-study-enroll" type="button" class="home-outline-btn">自由选点建卡</button>
-          <button id="btn-study-send-lab" type="button" class="home-link-btn">去语调实验室跟读对比</button>
+          <button id="btn-study-send-lab" type="button" class="home-link-btn">去跟读对比</button>
           <button id="btn-study-import-media" type="button" class="home-link-btn">导入自有音视频</button>
         </div>
       </article>
@@ -583,10 +586,10 @@
 
       <!-- 子分区 3：查阅工具（声调查阅、动词活用、五十音图） -->
       <div id="jp-pane-tools" class="jp-pane" hidden>
-        <div id="tools-sub-tabs" class="segmented-control" role="tablist">
-          <button type="button" class="seg-tab is-active" data-tool-sub="pitch">声调查阅</button>
-          <button type="button" class="seg-tab" data-tool-sub="verb">动词活用</button>
-          <button type="button" class="seg-tab" data-tool-sub="kana">五十音图</button>
+        <div id="tools-sub-tabs" class="underline-tabs" role="tablist">
+          <button type="button" class="underline-tab is-active" data-tool-sub="pitch">声调查阅</button>
+          <button type="button" class="underline-tab" data-tool-sub="verb">动词活用</button>
+          <button type="button" class="underline-tab" data-tool-sub="kana">五十音图</button>
         </div>
 
         <!-- 查阅 1：声调查阅（读音播放优先，声调折线作为下方辅助信息；P0-3 未知声调不画折线） -->
@@ -623,7 +626,7 @@
             <div class="pitch-aux-actions">
               <button id="btn-pitch-play-synth" type="button" class="home-assist-btn">听音高走向</button>
               <span class="pitch-aux-hint">听高低落差示意</span>
-              <button id="btn-pitch-send-stage" type="button" class="home-link-btn pitch-aux-lab-link">送入语调实验室</button>
+              <button id="btn-pitch-send-stage" type="button" class="home-link-btn pitch-aux-lab-link">去跟读对比</button>
             </div>
           </section>
 
@@ -831,7 +834,7 @@
             <ul>
               <li>音频：MP3 / M4A / WAV / OGG / AAC（如播客、日语歌、对话录音）</li>
               <li>视频：MP4 / MOV / WebM（自动提取音轨并保留原画面，如番剧录屏）</li>
-              <li>字幕（可选）：导入后可在语调实验室补导 SRT / LRC 字幕自动对齐分句</li>
+              <li>字幕（可选）：导入后可在「跟读」页补导 SRT / LRC 字幕自动对齐分句</li>
             </ul>
           </div>
           <div class="import-guide-block">
