@@ -121,6 +121,8 @@
 
   let activeAudioPlayer = null;
   let activeAudioUrl = null;
+  let activeKanaAudioSrc = '';
+  let kanaPlaySeq = 0;
   let guidedPlaySeq = 0;
   let guidedPeekSeq = 0;
   const exampleBlobCache = new Map();
@@ -354,6 +356,8 @@
 
   function stopLocalPlayer() {
     guidedPlaySeq += 1;
+    kanaPlaySeq += 1;
+    activeKanaAudioSrc = '';
     if (activeAudioPlayer) {
       try { activeAudioPlayer.pause(); } catch (_) {}
       activeAudioPlayer = null;
@@ -362,6 +366,72 @@
       URL.revokeObjectURL(activeAudioUrl);
       activeAudioUrl = null;
     }
+  }
+
+  /**
+   * 五十音点读：优先按需播放本地真人 MP3（复用 activeAudioPlayer / stopLocalPlayer，绝不预加载 70 个到内存），
+   * 仅缺失的 23 个拗音或异常加载失败时降级走系统朗读 speakJp
+   */
+  function playKanaAudio(cell) {
+    if (!cell) return;
+    const hira = typeof cell === 'string' ? cell : (cell.hira || '');
+    const resolved = JP && typeof JP.resolveKanaAudio === 'function' && typeof cell === 'object'
+      ? JP.resolveKanaAudio(cell)
+      : { available: false, url: '', hira };
+
+    if (!resolved.available || !resolved.url) {
+      stopLocalPlayer();
+      speakJp(hira, 0.85);
+      return;
+    }
+
+    // 停掉可能仍在排队的系统 TTS，避免新旧声音重叠
+    try {
+      if (window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (_) {}
+
+    // 同一假名连点直接重播（currentTime 归零），响应无延迟
+    if (activeAudioPlayer && activeKanaAudioSrc === resolved.url && !activeAudioUrl) {
+      const seq = ++kanaPlaySeq;
+      try {
+        activeAudioPlayer.pause();
+        activeAudioPlayer.currentTime = 0;
+        activeAudioPlayer.play().catch(() => {
+          if (seq === kanaPlaySeq) speakJp(hira, 0.85);
+        });
+        return;
+      } catch (_) {}
+    }
+
+    stopLocalPlayer();
+    const seq = ++kanaPlaySeq;
+    const a = new Audio(resolved.url);
+    a.preload = 'auto';
+    activeAudioPlayer = a;
+    activeKanaAudioSrc = resolved.url;
+
+    const cleanupIfCurrent = () => {
+      if (activeAudioPlayer === a) {
+        activeAudioPlayer = null;
+        activeKanaAudioSrc = '';
+      }
+    };
+
+    a.onended = cleanupIfCurrent;
+    a.onerror = () => {
+      cleanupIfCurrent();
+      if (seq === kanaPlaySeq && hira) {
+        speakJp(hira, 0.85);
+      }
+    };
+    a.play().catch(() => {
+      cleanupIfCurrent();
+      if (seq === kanaPlaySeq && hira) {
+        speakJp(hira, 0.85);
+      }
+    });
   }
 
   function playRealClipBlob(blob, rate) {
@@ -4840,7 +4910,7 @@
         btn.appendChild(rom);
 
         btn.addEventListener('click', () => {
-          speakJp(cell.hira, 0.85);
+          playKanaAudio(cell);
           el.kanaInfo.textContent = `${cell.hira} / ${cell.kata} [${cell.romaji}]：${cell.origin}。${cell.tip}`;
           table.querySelectorAll('.kana-cell.is-selected').forEach((n) => n.classList.remove('is-selected'));
           btn.classList.add('is-selected');
@@ -4879,7 +4949,7 @@
     st.kanaQuizTarget = target;
     st.kanaQuizOptions = opts;
     renderKanaQuiz();
-    speakJp(target.hira, 0.85);
+    playKanaAudio(target);
   }
 
   function renderKanaQuiz() {
@@ -4895,7 +4965,7 @@
     replayBtn.type = 'button';
     replayBtn.className = 'pill-btn is-coral';
     replayBtn.textContent = '重播读音';
-    replayBtn.addEventListener('click', () => speakJp(t.hira, 0.85));
+    replayBtn.addEventListener('click', () => playKanaAudio(t));
     head.append(stat, replayBtn);
 
     const prompt = document.createElement('div');
@@ -5933,6 +6003,20 @@
     refreshJaVoice();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.onvoiceschanged = refreshJaVoice;
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          stopLocalPlayer();
+          try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+        }
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => {
+        stopLocalPlayer();
+        try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+      });
     }
 
     if (AudioStore) {

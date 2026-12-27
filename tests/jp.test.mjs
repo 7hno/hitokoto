@@ -245,4 +245,60 @@ test('11. 日语系统朗读语音排序：本机离线绝对优先、Google 云
   assert.equal(r2[r2.length - 1].voiceURI, 'google_ja');
 });
 
-console.log(`=== 完成：${passed}/11 项日语引擎测试通过 ===`);
+test('12. 五十音真人 MP3 素材包完整性、复用映射、23 项缺失拗音清单与 SW 离线缓存一致性', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { fileURLToPath } = require('node:url');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const audioDir = path.join(root, 'kana', 'audio');
+  const mp3Files = fs.readdirSync(audioDir).filter((f) => f.endsWith('.mp3')).sort();
+  assert.equal(mp3Files.length, 70, `期望 70 个五十音 MP3，实测 ${mp3Files.length}`);
+  for (const f of mp3Files) {
+    assert.ok(fs.statSync(path.join(audioDir, f)).size > 1500, `音频文件过小异常: ${f}`);
+  }
+  assert.ok(fs.existsSync(path.join(root, 'kana', 'README.md')));
+  const packMeta = JSON.parse(fs.readFileSync(path.join(root, 'kana', 'pack.json'), 'utf8'));
+  assert.equal(packMeta.count, 70);
+  assert.equal(packMeta.speaker, 'Fukujinzuke');
+
+  // 核验复用关系：を -> wo.mp3，ぢ -> ji.mp3，づ -> zu.mp3
+  const seion = JP.getFlatKanaList('seion');
+  const dakuon = JP.getFlatKanaList('dakuon');
+  const yoon = JP.getFlatKanaList('yoon');
+
+  for (const cell of seion) {
+    const r = JP.resolveKanaAudio(cell);
+    assert.equal(r.available, true, `清音应有本地 MP3: ${cell.hira}`);
+    const abs = path.join(root, r.url.replace(/^\.\//, ''));
+    assert.ok(fs.existsSync(abs), `缺少文件: ${abs}`);
+  }
+  assert.equal(JP.resolveKanaAudio(seion.find((c) => c.hira === 'を')).url, './kana/audio/wo.mp3');
+
+  for (const cell of dakuon) {
+    const r = JP.resolveKanaAudio(cell);
+    assert.equal(r.available, true, `浊/半浊音应有本地 MP3: ${cell.hira}`);
+    const abs = path.join(root, r.url.replace(/^\.\//, ''));
+    assert.ok(fs.existsSync(abs), `缺少文件: ${abs}`);
+  }
+  assert.equal(JP.resolveKanaAudio(dakuon.find((c) => c.hira === 'ぢ')).url, './kana/audio/ji.mp3');
+  assert.equal(JP.resolveKanaAudio(dakuon.find((c) => c.hira === 'づ')).url, './kana/audio/zu.mp3');
+
+  assert.equal(JP.MISSING_KANA_AUDIO.size, 23);
+  const availYoon = [];
+  const missingYoon = [];
+  for (const cell of yoon) {
+    const r = JP.resolveKanaAudio(cell);
+    if (r.available) availYoon.push(r.key);
+    else missingYoon.push(r.key);
+  }
+  assert.deepEqual(availYoon, ['cha']);
+  assert.equal(missingYoon.length, 23);
+
+  // 核验 70 个 MP3 全部纳入 sw.js 离线预缓存
+  const swText = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  for (const f of mp3Files) {
+    assert.ok(swText.includes(`./kana/audio/${f}`), `sw.js 缺少离线缓存项: ./kana/audio/${f}`);
+  }
+});
+
+console.log(`=== 完成：${passed}/12 项日语引擎测试通过 ===`);

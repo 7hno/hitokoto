@@ -1381,6 +1381,42 @@
   }
 
   /**
+   * 五十音真人 MP3 暂缺拗音集合（23 项）
+   * 后续补录完成后直接从本集合删除对应 romaji 并放入 kana/audio/<romaji>.mp3 即可启用
+   */
+  const MISSING_KANA_AUDIO = new Set([
+    'kya', 'kyu', 'kyo',
+    'sha', 'shu', 'sho',
+    'chu', 'cho',
+    'nya', 'nyu', 'nyo',
+    'hya', 'hyu', 'hyo',
+    'mya', 'myu', 'myo',
+    'rya', 'ryu', 'ryo',
+    'gya', 'ja', 'jo',
+  ]);
+
+  /**
+   * 解析五十音条目对应的本地真人 MP3（复用关系：を -> wo.mp3，ぢ -> ji.mp3，づ -> zu.mp3）
+   */
+  function resolveKanaAudio(cell) {
+    if (!cell || typeof cell !== 'object') {
+      return { available: false, key: '', url: '', hira: '' };
+    }
+    const hira = String(cell.hira || '').trim();
+    const rawRomaji = String(cell.romaji || '').trim().toLowerCase();
+    const key = hira === 'を' ? 'wo' : rawRomaji;
+    if (!key || MISSING_KANA_AUDIO.has(key)) {
+      return { available: false, key, url: '', hira };
+    }
+    return {
+      available: true,
+      key,
+      url: `./kana/audio/${key}.mp3`,
+      hira,
+    };
+  }
+
+  /**
    * 对浏览器 SpeechSynthesis 日语语音列表按离线可靠度排序：
    * 1. 本机离线语音（localService === true）绝对优先（Kyoko / Otoya / Haruka / Ayumi / Ichiro 等）
    * 2. 非 Google 的在线语音其次（如 Edge 微软神经语音 Nanami / Keita，国内可直连）
@@ -1433,6 +1469,8 @@
     CURATED_V02_EXAMPLES,
     GUIDED_SETS,
     AI_PACK_PROMPT,
+    MISSING_KANA_AUDIO,
+    resolveKanaAudio,
     getVoiceStableKey,
     rankJaVoices,
     getFlatKanaList,
