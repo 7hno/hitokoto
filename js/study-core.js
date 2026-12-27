@@ -934,6 +934,7 @@
     countTodayNewLearned,
     countTodayEffectiveReviews,
     buildReviewQueue,
+    formatIntervalHuman,
     previewRatingIntervals,
     rateReviewCard,
     undoReviewLog,

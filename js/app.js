@@ -74,10 +74,26 @@
   function loadPrefs() {
     try {
       const p = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
-      return { theme: p.theme === 'dark' ? 'dark' : 'light' };
+      if (p.themeMode === 'dark' || p.themeMode === 'light' || p.themeMode === 'system') {
+        return { themeMode: p.themeMode };
+      }
+      if (p.theme === 'dark' || p.theme === 'light') {
+        return { themeMode: p.theme };
+      }
+      return { themeMode: 'system' };
     } catch (_) {
-      return { theme: 'light' };
+      return { themeMode: 'system' };
     }
+  }
+
+  function resolveEffectiveTheme() {
+    if (prefs.themeMode === 'dark' || prefs.themeMode === 'light') return prefs.themeMode;
+    try {
+      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        return 'dark';
+      }
+    } catch (_) {}
+    return 'light';
   }
 
   function savePrefs() {
@@ -253,13 +269,21 @@
   }
 
   function applyTheme() {
-    document.documentElement.setAttribute('data-theme', prefs.theme);
+    const resolved = resolveEffectiveTheme();
+    document.documentElement.setAttribute('data-theme', resolved);
     if (el.metaTheme) {
-      el.metaTheme.setAttribute('content', prefs.theme === 'dark' ? '#12100F' : '#F5EFE6');
+      el.metaTheme.setAttribute('content', resolved === 'dark' ? '#161719' : '#F7F4EE');
     }
     const statusMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
     if (statusMeta) {
-      statusMeta.setAttribute('content', prefs.theme === 'dark' ? 'black-translucent' : 'default');
+      statusMeta.setAttribute('content', resolved === 'dark' ? 'black-translucent' : 'default');
+    }
+    if (el.btnTheme) {
+      const modeDesc = prefs.themeMode === 'system'
+        ? `当前跟随系统（${resolved === 'dark' ? '深色' : '浅色'}），点击手动切换`
+        : `当前${resolved === 'dark' ? '深色' : '浅色'}模式，点击切换`;
+      el.btnTheme.title = modeDesc;
+      el.btnTheme.setAttribute('aria-label', modeDesc);
     }
     redrawAllCanvases();
   }
@@ -1543,10 +1567,21 @@
   el.sheetBackdrop.addEventListener('click', (e) => { if (e.target === el.sheetBackdrop) closeSheet(); });
 
   el.btnTheme.addEventListener('click', () => {
-    prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark';
+    const cur = resolveEffectiveTheme();
+    prefs.themeMode = cur === 'dark' ? 'light' : 'dark';
     savePrefs();
     applyTheme();
+    showToast(prefs.themeMode === 'dark' ? '已切换为深色外观' : '已切换为浅色外观');
   });
+
+  if (window.matchMedia) {
+    const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSystemThemeChange = () => {
+      if (prefs.themeMode === 'system') applyTheme();
+    };
+    if (typeof darkMq.addEventListener === 'function') darkMq.addEventListener('change', onSystemThemeChange);
+    else if (typeof darkMq.addListener === 'function') darkMq.addListener(onSystemThemeChange);
+  }
 
   el.btnLanQr.addEventListener('click', openLanModal);
   el.btnCloseLan.addEventListener('click', () => { el.lanModal.hidden = true; });

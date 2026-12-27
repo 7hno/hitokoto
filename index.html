@@ -7,7 +7,19 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ひとこと" />
-  <meta id="meta-theme-color" name="theme-color" content="#F5EFE6" />
+  <meta id="meta-theme-color" name="theme-color" content="#F7F4EE" />
+  <script>
+    (function () {
+      try {
+        var raw = JSON.parse(localStorage.getItem('shadow_pitch_lab_prefs_v1') || '{}');
+        var mode = raw.themeMode || raw.theme || 'system';
+        var dark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        var m = document.getElementById('meta-theme-color');
+        if (m) m.setAttribute('content', dark ? '#161719' : '#F7F4EE');
+      } catch (e) {}
+    })();
+  </script>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
@@ -111,6 +123,12 @@
     <section id="view-home" class="page-view home-view" aria-label="首页">
       <div id="home-env-notices" class="env-notices" hidden></div>
 
+      <!-- 有到期盲听卡且正在浏览例句时，顶部提供一键直达三分钟盲听入口 -->
+      <button id="btn-home-due-banner" type="button" class="home-due-banner" hidden>
+        <span id="home-due-banner-text" class="home-due-banner-text">今日盲听：有待练卡片</span>
+        <span class="home-due-banner-cta">开始三分钟盲听</span>
+      </button>
+
       <article id="home-canvas" class="home-canvas">
         <div class="home-kicker-row">
           <div class="home-kicker-left">
@@ -177,9 +195,9 @@
     <section id="view-study" class="page-view study-view" aria-label="精听句集" hidden>
       <div class="study-filter-bar">
         <div id="study-level-tabs" class="study-level-tabs" role="tablist" aria-label="句集梯度筛选">
-          <button type="button" class="study-level-pill is-active" data-level="all">全部</button>
-          <button type="button" class="study-level-pill" data-level="beginner">入门 (5)</button>
-          <button type="button" class="study-level-pill" data-level="intermediate">进阶 (5)</button>
+          <button type="button" class="study-level-pill is-active" data-level="all">全部 (17)</button>
+          <button type="button" class="study-level-pill" data-level="beginner">新手入门 (5)</button>
+          <button type="button" class="study-level-pill" data-level="intermediate">日常进阶 (5)</button>
           <button type="button" class="study-level-pill" data-level="advanced">口语结构 (5)</button>
           <button type="button" class="study-level-pill" data-level="supplement">补充 (2)</button>
         </div>
@@ -221,9 +239,23 @@
           <button id="btn-study-loop" type="button" class="home-outline-btn">循环：关</button>
         </div>
 
+        <!-- 建卡后下一步引导条（默认隐藏，把用户留在学习流里） -->
+        <div id="study-post-card-bar" class="study-post-card-bar" hidden>
+          <div id="study-post-card-msg" class="study-post-card-msg"></div>
+          <div class="study-post-card-actions">
+            <button id="btn-post-card-replay" type="button" class="home-assist-btn">再听一遍</button>
+            <button id="btn-post-card-next" type="button" class="home-assist-btn">换下一句</button>
+            <button id="btn-post-card-review" type="button" class="home-assist-btn">马上去盲听</button>
+            <button id="btn-post-card-undo" type="button" class="home-link-btn">撤销</button>
+          </div>
+        </div>
+
         <!-- 本句重点词块与一键加入复习 -->
         <div class="study-chunks-section">
-          <div class="study-section-label">重点词块与易混对比</div>
+          <div class="study-chunks-head">
+            <div class="study-section-label">重点词块与易混对比</div>
+            <span class="pitch-aux-hint">单字词块读音：系统语音合成</span>
+          </div>
           <div id="study-chunks-list" class="study-chunks-list"></div>
           <p id="study-tip-text" class="study-tip-text"></p>
         </div>
@@ -447,6 +479,13 @@
             <h3>精选有声句集（15 条 Tatoeba 真人原声 + 2 条补充合成）</h3>
             <span class="pack-sub-note">真人示例与录音来自 Tatoeba（https://tatoeba.org），录音者 yomi / Mizu，许可 CC BY-NC 4.0（非商业，须署名）</span>
           </div>
+          <div id="library-curated-tabs" class="study-level-tabs" role="tablist" aria-label="资料库例句难度筛选">
+            <button type="button" class="study-level-pill is-active" data-lib-level="all">全部 (17)</button>
+            <button type="button" class="study-level-pill" data-lib-level="beginner">新手入门 (5)</button>
+            <button type="button" class="study-level-pill" data-lib-level="intermediate">日常进阶 (5)</button>
+            <button type="button" class="study-level-pill" data-lib-level="advanced">口语结构 (5)</button>
+            <button type="button" class="study-level-pill" data-lib-level="supplement">补充 (2)</button>
+          </div>
           <div id="library-curated-list" class="v02-example-list"></div>
         </section>
 
@@ -512,39 +551,59 @@
         </section>
       </div>
 
-      <!-- 子分区 3：查阅工具（五十音、拍调实验室、动词活用收纳于此） -->
+      <!-- 子分区 3：查阅工具（声调查阅、动词活用、五十音图） -->
       <div id="jp-pane-tools" class="jp-pane" hidden>
         <div id="tools-sub-tabs" class="segmented-control" role="tablist">
           <button type="button" class="seg-tab is-active" data-tool-sub="pitch">声调查阅</button>
           <button type="button" class="seg-tab" data-tool-sub="verb">动词活用</button>
           <button type="button" class="seg-tab" data-tool-sub="kana">五十音图</button>
         </div>
-        <div class="tools-lab-banner">
-          <span>需要对比语调曲线、或导入本地音视频与字幕切句时，可随时进入二级实验室：</span>
-          <button id="btn-tools-open-lab" type="button" class="pill-btn">打开语调跟读与切句实验室</button>
-        </div>
 
-        <!-- 查阅 1：拍调折线图（P0-3：未知声调显示待确认，不画标准折线） -->
+        <!-- 查阅 1：声调查阅（读音播放优先，声调折线作为下方辅助信息；P0-3 未知声调不画折线） -->
         <div id="tool-pane-pitch" class="tool-pane">
           <div class="pitch-studio-top">
-            <input id="jp-pitch-input" class="jp-text-input" type="text" placeholder="输入假名（如 はし / ありがとう / コーヒー）" aria-label="输入日语假名" />
-            <div id="jp-pitch-accent-bar" class="jp-accent-bar"></div>
+            <input id="jp-pitch-input" class="jp-text-input" type="text" placeholder="输入日语假名（如 はし / あめ / ありがとう）" aria-label="输入日语假名" />
           </div>
-          <div class="pitch-diagram-stage">
-            <div id="jp-pitch-type-title" class="pitch-type-title"></div>
+
+          <!-- 主角区：读音播放首位 + 诚实标注读音来源 -->
+          <section class="pitch-pronounce-hero" aria-label="单词读音播放">
+            <div class="pitch-word-summary">
+              <div id="jp-pitch-word-head" class="pitch-word-head" lang="ja">橋 / はし</div>
+              <div id="jp-pitch-word-meaning" class="pitch-word-meaning">桥梁</div>
+            </div>
+            <div class="pitch-speak-row">
+              <button id="btn-pitch-speak" type="button" class="home-primary-btn pitch-speak-primary">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <span>听读音</span>
+              </button>
+              <span id="jp-pitch-audio-origin" class="pitch-audio-origin">合成读音（系统日语语音）</span>
+            </div>
+          </section>
+
+          <!-- 辅助区：声调折线与音高走向示意（视觉降权，与读音按钮拉开） -->
+          <section class="pitch-aux-section" aria-label="声调参考">
+            <div class="pitch-aux-head">
+              <span class="study-section-label">声调参考（辅助）</span>
+              <span id="jp-pitch-type-title" class="pitch-type-title"></span>
+            </div>
+            <div id="jp-pitch-accent-bar" class="jp-accent-bar"></div>
             <div id="jp-pitch-svg-box" class="pitch-svg-box"></div>
             <p id="jp-pitch-note" class="pitch-note-text"></p>
-            <div class="pitch-stage-actions">
-              <button id="btn-pitch-play-synth" type="button" class="pill-btn">听拍调合成</button>
-              <button id="btn-pitch-speak" type="button" class="pill-btn">朗读单词</button>
-              <button id="btn-pitch-send-stage" type="button" class="pill-btn is-coral">送入精听跟读</button>
+            <div class="pitch-aux-actions">
+              <button id="btn-pitch-play-synth" type="button" class="home-assist-btn">听音高走向</button>
+              <span class="pitch-aux-hint">纯音高合成示意，仅用于听清高低落差</span>
+              <button id="btn-pitch-send-stage" type="button" class="home-link-btn pitch-aux-lab-link">送入语调实验室</button>
             </div>
-          </div>
-          <div class="lexicon-bar">
-            <span class="lexicon-head">声调词库（未知声调仅展示词义，不绘制推测折线）</span>
-            <input id="jp-pitch-search" class="jp-search-mini" type="search" placeholder="筛选词条/释义..." aria-label="筛选声调词" />
-          </div>
-          <div id="jp-pitch-lexicon" class="lexicon-grid"></div>
+          </section>
+
+          <!-- 最小对立对与词库列表（点开听对比，告别小字卡片墙） -->
+          <section class="pitch-lexicon-section" aria-label="最小对立对与声调词库">
+            <div class="lexicon-bar">
+              <span class="lexicon-head">同音异调对比（点开听区分）</span>
+              <input id="jp-pitch-search" class="jp-search-mini" type="search" placeholder="筛选假名 / 汉字 / 释义..." aria-label="筛选声调词" />
+            </div>
+            <div id="jp-pitch-lexicon" class="pitch-pair-list"></div>
+          </section>
         </div>
 
         <!-- 查阅 2：动词活用 -->
@@ -654,7 +713,7 @@
       <div class="modal-body">
         <div id="cm-source-info" class="cm-source-info"></div>
         <div id="cm-candidates-wrap" class="cm-candidates-wrap" hidden>
-          <span class="sheet-label">快速点选本句候选表达</span>
+          <span class="sheet-label">点选本句候选表达（已自动填好，确认即可入卡）</span>
           <div id="cm-candidates-list" class="cm-candidates-list"></div>
         </div>
 
@@ -662,20 +721,20 @@
 
         <form id="form-create-card" class="pack-form">
           <label class="cm-field">
-            <span class="sheet-label">目标词块或语法结构（必填）</span>
-            <input id="cm-target" class="jp-text-input" type="text" placeholder="例如：先に行ってて / 聴けば聴くほど / 寝坊" required />
+            <span class="sheet-label">想记住的是</span>
+            <input id="cm-target" class="jp-text-input" type="text" placeholder="例如：駅まで / 一緒に行かない？" required />
           </label>
           <label class="cm-field">
-            <span class="sheet-label">回忆问题（卡片正面，不泄露原文）</span>
-            <input id="cm-prompt" class="jp-text-input" type="text" placeholder="例如：听原声，这句话里是谁先行动？" required />
+            <span class="sheet-label">听原声时问自己（卡片正面，不露原文）</span>
+            <textarea id="cm-prompt" class="pack-textarea cm-auto-textarea" rows="2" placeholder="例如：说话人提议一起走到哪里？" required></textarea>
           </label>
           <label class="cm-field">
-            <span class="sheet-label">目标解释与答案（卡片背面，必填）</span>
-            <textarea id="cm-answer" class="pack-textarea" rows="2" placeholder="例如：先に行ってて（先に行っていて）= 你先走吧" required></textarea>
+            <span class="sheet-label">答案（翻面后看到）</span>
+            <textarea id="cm-answer" class="pack-textarea cm-auto-textarea" rows="2" placeholder="例如：駅（えき）= 车站；駅まで = 到车站。" required></textarea>
           </label>
           <label class="cm-field">
-            <span class="sheet-label">对照例句或易混提醒（可选）</span>
-            <input id="cm-contrast" class="jp-text-input" type="text" placeholder="例如：对比「待ってて（你先等着）」" />
+            <span class="sheet-label">对照提醒（易混区分）</span>
+            <textarea id="cm-contrast" class="pack-textarea cm-auto-textarea" rows="2" placeholder="例如：对比降调「行かない。」（不去）与升调「行かない？」（去不去？）"></textarea>
           </label>
 
           <div class="cm-preview-box">
@@ -706,6 +765,38 @@
         <div class="pack-form-actions" style="margin-top:12px;">
           <button id="btn-confirm-restore-backup" type="button" class="pill-btn is-coral">确认恢复并替换本机进度</button>
           <button id="btn-cancel-restore-backup" type="button" class="mini-pill">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 模态 3：导入本地音视频前的说明引导弹窗 -->
+  <div id="import-guide-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="import-guide-title">
+      <div class="modal-head">
+        <span id="import-guide-title">导入你喜欢的日语原声</span>
+        <button id="btn-close-import-guide" type="button" class="icon-btn" aria-label="关闭窗口">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="import-guide-body">
+          <div class="import-guide-block">
+            <strong>支持的文件格式</strong>
+            <ul>
+              <li>音频：MP3 / M4A / WAV / OGG / AAC（如播客、日语歌、对话录音）</li>
+              <li>视频：MP4 / MOV / WebM（自动提取音轨并保留原画面，如番剧录屏）</li>
+              <li>字幕（可选）：导入后可在语调实验室补导 SRT / LRC 字幕自动对齐分句</li>
+            </ul>
+          </div>
+          <div class="import-guide-block">
+            <strong>导入后会做什么</strong>
+            <p>文件只在你的本机浏览器里处理，不会上传到任何服务器。导入后会自动按停顿切句，方便你反复听某一句、对比语调，或挑出卡住你的词块加入盲听复习。</p>
+          </div>
+        </div>
+        <div class="pack-form-actions" style="margin-top:14px;">
+          <button id="btn-import-guide-choose" type="button" class="home-primary-btn">选择音视频文件</button>
+          <button id="btn-import-guide-cancel" type="button" class="home-outline-btn">先不导入</button>
         </div>
       </div>
     </div>
