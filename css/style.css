@@ -6134,6 +6134,33 @@ textarea:focus-visible {
   background: var(--accent-soft);
 }
 
+.pitch-reading-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 2px;
+}
+
+.pitch-morae-preview {
+  font-family: var(--serif-ja);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+  letter-spacing: 0.03em;
+}
+
+.pitch-candidate-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pitch-candidate-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
 @media (max-width: 360px) {
   .guided-oral-prompt {
     font-size: 15.5px;

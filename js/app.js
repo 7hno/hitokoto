@@ -65,6 +65,9 @@
     userPcm: null,
     userSampleRate: 24000,
     userAudioUrl: null,
+    userAudioSource: 'none', // 'none' | 'mic_recording' | 'imported_audio' | 'mock_demo'
+    userAttemptId: '',
+    userAudioLabel: '',
     compareAltActive: false,
     altCompareTimer: null,
     micPermission: 'unknown', // 'unknown' | 'granted' | 'denied'
@@ -439,7 +442,13 @@
           redrawAllCanvases();
           return;
         }
-        evaluateUserShadowing(result.pcm, result.sampleRate);
+        const attemptId = createShadowAttemptId('mic');
+        const analysis = analyzeUserShadowing(result.pcm, result.sampleRate, {
+          source: 'mic_recording',
+          attemptId,
+          sourceLabel: '麦克风跟读',
+        });
+        commitShadowPracticeAttempt(analysis);
       },
       onCancelled: (info) => {
         if (info && info.reason === 'track_ended') {
@@ -895,6 +904,9 @@
 
     state.compareResult = null;
     state.userPcm = null;
+    state.userAudioSource = 'none';
+    state.userAttemptId = '';
+    state.userAudioLabel = '';
     if (state.userAudioUrl) {
       URL.revokeObjectURL(state.userAudioUrl);
       state.userAudioUrl = null;
@@ -937,14 +949,23 @@
 
   function updateFeedbackStripUI() {
     const cmp = state.compareResult;
+    const isDemo = state.userAudioSource === 'mock_demo';
+    const isImported = state.userAudioSource === 'imported_audio';
+    const sourcePrefix = isDemo
+      ? '示范对比：'
+      : (isImported ? '个人导入录音：' : '');
     if (cmp && cmp.ok && cmp.alignedPoints && cmp.alignedPoints.length >= 12) {
       const spdText = cmp.speedRatio > 1.12 ? `语速偏快 ${Math.round((cmp.speedRatio - 1) * 100)}%`
         : (cmp.speedRatio < 0.88 ? `语速偏慢 ${Math.round((1 - cmp.speedRatio) * 100)}%` : '时长接近原声');
-      el.scoreMetrics.textContent = `语调轮廓相似度 ${cmp.score}%（仅看走势，${spdText}）`;
-      el.scoreDiagnosis.textContent = `${cmp.diagnosis} 建议点击「交替连播」用耳朵核对差异，此记录不计入复习评分。`;
+      el.scoreMetrics.textContent = `${sourcePrefix}语调轮廓相似度 ${cmp.score}%（仅看走势，${spdText}）`;
+      el.scoreDiagnosis.textContent = isDemo
+        ? `${cmp.diagnosis} 当前为合成示范对比，不计入个人跟读记录，也不覆盖历史诊断。`
+        : `${cmp.diagnosis} 建议点击「交替连播」用耳朵核对差异，此记录不计入复习评分。`;
     } else if (cmp) {
-      el.scoreMetrics.textContent = '有效音高不足，暂不参考轮廓数值';
-      el.scoreDiagnosis.textContent = '本段建议直接点「听自己」或「交替连播」靠听觉对比（背景干扰或发声偏短时曲线不可靠）。';
+      el.scoreMetrics.textContent = `${sourcePrefix}有效音高不足，暂不参考轮廓数值`;
+      el.scoreDiagnosis.textContent = isDemo
+        ? '当前为示范音频分析，不计入个人跟读记录。'
+        : '本段建议直接点「听自己」或「交替连播」靠听觉对比（背景干扰或发声偏短时曲线不可靠）。';
     } else {
       el.scoreMetrics.textContent = '原声轮廓已就绪';
       el.scoreDiagnosis.textContent = '点击跟读录音，录完可用「听自己」或「交替连播」对比；跟读记录不自动改变复习调度。';
@@ -1104,14 +1125,37 @@
     playRaf = requestAnimationFrame(tickPlayback);
   }
 
-  function evaluateUserShadowing(pcm, sr) {
+  let shadowAttemptSeq = 0;
+
+  function createShadowAttemptId(prefix) {
+    shadowAttemptSeq += 1;
+    const rand = Math.random().toString(36).slice(2, 8);
+    return `${prefix || 'sh'}_${Date.now().toString(36)}_${shadowAttemptSeq}_${rand}`;
+  }
+
+  /**
+   * 纯音频语调轮廓分析与界面展示（P0-1：与学习行为记录彻底解耦）
+   * - 绝不在此函数内写入 shadowRecords
+   * - 模拟示范（mock_demo）绝不覆盖 seg.lastDiagnosis 或本地片段笔记
+   */
+  function analyzeUserShadowing(pcm, sr, opts) {
+    const o = opts || {};
+    const source = o.source || state.userAudioSource || 'none';
+    const attemptId = o.attemptId !== undefined ? String(o.attemptId || '') : state.userAttemptId;
+    const sourceLabel = o.sourceLabel !== undefined ? String(o.sourceLabel || '') : state.userAudioLabel;
+
     state.userPcm = pcm;
     state.userSampleRate = sr;
+    state.userAudioSource = source;
+    state.userAttemptId = attemptId;
+    state.userAudioLabel = sourceLabel;
 
-    if (state.userAudioUrl) URL.revokeObjectURL(state.userAudioUrl);
-    const wavBytes = Core.encodeWav16(pcm, sr);
-    state.userAudioUrl = URL.createObjectURL(new Blob([wavBytes], { type: 'audio/wav' }));
-    userAudioEl.src = state.userAudioUrl;
+    if (!o.isReanalysis || !state.userAudioUrl) {
+      if (state.userAudioUrl) URL.revokeObjectURL(state.userAudioUrl);
+      const wavBytes = Core.encodeWav16(pcm, sr);
+      state.userAudioUrl = URL.createObjectURL(new Blob([wavBytes], { type: 'audio/wav' }));
+      userAudioEl.src = state.userAudioUrl;
+    }
     el.btnPlayUser.disabled = false;
     el.btnAltCompare.disabled = false;
 
@@ -1119,25 +1163,66 @@
     state.compareResult = Core.comparePitchContours(state.refTrack, userTrack, state.compareMode);
 
     const reliable = !!(state.compareResult && state.compareResult.ok && state.compareResult.alignedPoints && state.compareResult.alignedPoints.length >= 12);
+    const isRealUserAttempt = source === 'mic_recording' || source === 'imported_audio';
     const seg = getActiveSegment();
-    if (seg && reliable) {
+    if (isRealUserAttempt && !o.isReanalysis && seg && reliable) {
       seg.lastDiagnosis = state.compareResult.diagnosis;
       saveNoteForCurrent();
     }
 
-    // 跟读表现单独留存，绝不自动改变 FSRS 复习调度
-    if (window.ShadowJpBridge && typeof window.ShadowJpBridge.recordShadowPractice === 'function') {
-      window.ShadowJpBridge.recordShadowPractice({
-        clipId: state.currentClipId || state.sourceId,
-        sceneId: state.currentSceneId || '',
-        contourSimilarity: reliable ? state.compareResult.score : null,
-        reliable,
-        durationSec: Number((pcm.length / sr).toFixed(2)),
-      });
-    }
-
     updateFeedbackStripUI();
     redrawAllCanvases();
+
+    return {
+      source,
+      attemptId,
+      sourceLabel,
+      clipId: state.currentClipId || state.sourceId,
+      sceneId: state.currentSceneId || '',
+      contourSimilarity: reliable ? state.compareResult.score : null,
+      reliable,
+      durationSec: sr > 0 && pcm && pcm.length > 0 ? Number((pcm.length / sr).toFixed(2)) : 0,
+    };
+  }
+
+  /**
+   * 显式提交一次个人跟读记录（仅由真实录音完成或有效个人录音导入调用 1 次；
+   * 模拟示范、切换分析模式、重新分析、回放、取消/空录音绝不调用）
+   */
+  async function commitShadowPracticeAttempt(analysis, successToastMsg) {
+    if (!analysis) return { ok: false, reason: 'invalid_analysis' };
+    if (analysis.source !== 'mic_recording' && analysis.source !== 'imported_audio') {
+      return { ok: false, reason: 'demo_not_recorded' };
+    }
+    if (!analysis.attemptId || analysis.durationSec <= 0) {
+      return { ok: false, reason: 'empty_recording' };
+    }
+    if (!window.ShadowJpBridge || typeof window.ShadowJpBridge.recordShadowPractice !== 'function') {
+      return { ok: false, reason: 'bridge_unavailable' };
+    }
+    try {
+      const res = await window.ShadowJpBridge.recordShadowPractice({
+        attemptId: analysis.attemptId,
+        source: analysis.source,
+        sourceLabel: analysis.sourceLabel,
+        clipId: analysis.clipId,
+        sceneId: analysis.sceneId,
+        contourSimilarity: analysis.contourSimilarity,
+        reliable: analysis.reliable,
+        durationSec: analysis.durationSec,
+      });
+      if (!res || !res.ok) {
+        if (res && res.reason !== 'duplicate_attempt') {
+          showToast('本次跟读记录未能保存到本地数据库，请检查存储状态');
+        }
+        return res || { ok: false, reason: 'commit_failed' };
+      }
+      if (successToastMsg) showToast(successToastMsg);
+      return res;
+    } catch (_) {
+      showToast('本次跟读记录未能保存到本地数据库，请检查存储状态');
+      return { ok: false, reason: 'commit_error' };
+    }
   }
 
   function runMockShadowingDemo() {
@@ -1148,8 +1233,13 @@
       tailDriftSemi: -1.6,
       speedFactor: 1.05,
     });
-    evaluateUserShadowing(mockPcm, state.sampleRate);
-    showToast('已生成跨音域模拟跟读，可点击交替连播对比');
+    // 模拟跟读仅做示范对比，绝不写入个人跟读记录，也不覆盖真人历史诊断
+    analyzeUserShadowing(mockPcm, state.sampleRate, {
+      source: 'mock_demo',
+      attemptId: '',
+      sourceLabel: '模拟示范',
+    });
+    showToast('已生成示范对比（不计入个人跟读记录），可点击交替连播试听');
   }
 
   async function importUserRecordingFile(file) {
@@ -1160,8 +1250,18 @@
       const buf = await file.arrayBuffer();
       const ctx = getDecodeAudioContext();
       const decoded = await ctx.decodeAudioData(buf.slice(0));
-      evaluateUserShadowing(new Float32Array(decoded.getChannelData(0)), decoded.sampleRate);
-      showToast('已载入本地录音并完成叠影对比');
+      const ch0 = new Float32Array(decoded.getChannelData(0));
+      if (ch0.length < 1024) {
+        showToast('导入录音时长过短或为空，未计入跟读记录');
+        return;
+      }
+      const attemptId = createShadowAttemptId('imp');
+      const analysis = analyzeUserShadowing(ch0, decoded.sampleRate, {
+        source: 'imported_audio',
+        attemptId,
+        sourceLabel: String(file.name || '个人导入录音'),
+      });
+      await commitShadowPracticeAttempt(analysis, '已载入个人录音并记录本次跟读');
     } catch (_) {
       showToast('录音文件解码失败');
     }
@@ -1519,8 +1619,17 @@
   const switchMode = (m) => {
     state.compareMode = m;
     updateCompareModeUI();
-    if (state.userPcm) evaluateUserShadowing(state.userPcm, state.userSampleRate);
-    else redrawAllCanvases();
+    if (state.userPcm) {
+      // 切换分析模式只重新分析当前音频并重绘，绝不新增跟读记录
+      analyzeUserShadowing(state.userPcm, state.userSampleRate, {
+        source: state.userAudioSource,
+        attemptId: state.userAttemptId,
+        sourceLabel: state.userAudioLabel,
+        isReanalysis: true,
+      });
+    } else {
+      redrawAllCanvases();
+    }
   };
   el.modeRelativeBtn.addEventListener('click', () => switchMode('relative'));
   el.modeAbsoluteBtn.addEventListener('click', () => switchMode('absolute'));

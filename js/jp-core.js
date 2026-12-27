@@ -189,14 +189,31 @@
 
   // ==================== 2. 拍切分（Mora）与 Pitch Accent 音调折线引擎 ====================
   const SMALL_COMBINE = new Set(['ゃ', 'ゅ', 'ょ', 'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ', 'ャ', 'ュ', 'ョ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ']);
+  const PITCH_STRIP_PUNCT_RE = /[\s・、。！？!?()（）「」〜~]/g;
+  const KANA_ONLY_RE = /^[\u3041-\u3096\u3099-\u309C\u30A1-\u30FA\u30FC\u30FD\u30FE]+$/;
 
   /**
-   * 精准按日语“拍（Mora）”切分假名字符串：
-   * - 拗音/外来小假名（きゃ、しゃ、ティ、ファ）与前一假名合并为 1 拍
+   * 清洗标点与空白后，判定文本是否为纯假名（平假名 / 片假名 / 长音符号）
+   * 含汉字、拉丁字母或数字均返回 false
+   */
+  function isKanaOnlyText(text) {
+    const clean = String(text || '').replace(PITCH_STRIP_PUNCT_RE, '');
+    if (!clean) return false;
+    if (containsKanji(clean)) return false;
+    return KANA_ONLY_RE.test(clean);
+  }
+
+  /**
+   * 精准按日语“拍（Mora）”切分纯假名字符串（P0-2）：
+   * - 严禁对未确认读音的汉字或非假名文本按字符计拍，遇非纯假名直接返回 []
+   * - 拗音/外来小假名（きゃ、しゃ、きょう、ティ、ファ）与前一假名合并为 1 拍
    * - 促音（っ/ッ）、拨音（ん/ン）、长音（ー）各独立占 1 拍
    */
   function splitMorae(kanaStr) {
-    const clean = String(kanaStr || '').replace(/[\s・、。！？!?()（）「」]/g, '');
+    const clean = String(kanaStr || '').replace(PITCH_STRIP_PUNCT_RE, '');
+    if (!clean || containsKanji(clean) || !KANA_ONLY_RE.test(clean)) {
+      return [];
+    }
     const out = [];
     for (let i = 0; i < clean.length; i++) {
       const ch = clean[i];
@@ -238,11 +255,23 @@
    * @param {string[]} morae 拍数组
    * @param {number|null|undefined} accent 核型编号：null=未知, 0=平板, 1=头高, 2..N-1=中高, N=尾高
    */
-  function computePitchPattern(morae, accent) {
-    const n = morae.length;
+  function computePitchPattern(moraeInput, accent) {
+    const morae = Array.isArray(moraeInput)
+      ? moraeInput.filter((m) => typeof m === 'string' && isKanaOnlyText(m))
+      : splitMorae(moraeInput);
+    const hasInvalidMora = Array.isArray(moraeInput) && morae.length !== moraeInput.length;
+    const n = hasInvalidMora ? 0 : morae.length;
     const parsedAcc = parseAccentValue(accent);
     if (n === 0) {
-      return { morae: [], accent: parsedAcc, unknown: parsedAcc === null, typeName: parsedAcc === null ? '声调待确认' : '', levels: [], particleLevel: parsedAcc === null ? null : 'H', dropAfter: -1 };
+      return {
+        morae: [],
+        accent: hasInvalidMora ? null : parsedAcc,
+        unknown: hasInvalidMora || parsedAcc === null,
+        typeName: hasInvalidMora ? '请先确认假名读音' : (parsedAcc === null ? '声调待确认' : ''),
+        levels: [],
+        particleLevel: (hasInvalidMora || parsedAcc === null) ? null : 'H',
+        dropAfter: -1,
+      };
     }
     if (parsedAcc === null) {
       return {
@@ -288,6 +317,152 @@
     }
 
     return { morae, accent: acc, unknown: false, typeName, levels, particleLevel, dropAfter };
+  }
+
+  /**
+   * 在已有本地词典中查找与输入表记或假名匹配的候选词条（绝不调用第三方注音服务）
+   */
+  function findLocalPitchCandidates(rawText, lexicon) {
+    const text = String(rawText || '').trim();
+    if (!text) return [];
+    const list = Array.isArray(lexicon) ? lexicon : PITCH_LEXICON;
+    const seen = new Set();
+    const out = [];
+    const inputIsKana = isKanaOnlyText(text);
+
+    for (const it of list) {
+      if (!it || typeof it !== 'object') continue;
+      const kana = String(it.kana || '').trim();
+      const kanji = String(it.kanji || '').trim();
+      if (!isKanaOnlyText(kana)) continue;
+      let matched = false;
+      if (inputIsKana) {
+        matched = kana === text;
+      } else if (kanji) {
+        const variants = kanji.split(/[\/／]/).map((v) => v.trim()).filter(Boolean);
+        matched = kanji === text || variants.includes(text);
+      }
+      if (!matched) continue;
+      const acc = parseAccentValue(it.accent);
+      const isVerified = acc !== null && it.accentSource !== 'lookup_unknown' && it.accentSource !== 'unknown';
+      const dedupKey = `${kanji}|${kana}|${acc === null ? 'null' : acc}|${it.meaning || ''}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      out.push({
+        kanji: kanji || kana,
+        kana,
+        accent: acc,
+        accentSource: isVerified ? 'verified_dict' : 'unconfirmed',
+        meaning: String(it.meaning || '').trim(),
+        note: String(it.note || '').trim(),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * 用户手动修改声调输入框内容时的纯状态转移（P0-2）：
+   * - 无论逐字编辑、退格清空还是直接粘贴，均完全清空旧词条绑定、旧释义、旧声调与旧来源
+   * - 新词声调默认为 null（unconfirmed），绝不继承旧声调，绝不自动回落为 0 型
+   * - 含未确认读音的汉字绝不按字符拆拍（morae 为 []）
+   */
+  function createPitchStateFromInput(rawInput, lexicon) {
+    const text = String(rawInput || '').trim();
+    if (!text) {
+      return {
+        status: 'empty',
+        inputText: '',
+        surface: '',
+        kana: '',
+        morae: [],
+        accent: null,
+        accentSource: 'unconfirmed',
+        meaning: '',
+        candidates: [],
+      };
+    }
+
+    const candidates = findLocalPitchCandidates(text, lexicon);
+    if (!isKanaOnlyText(text)) {
+      return {
+        status: candidates.length > 0 ? 'kanji_candidates' : 'kanji_unresolved',
+        inputText: text,
+        surface: text,
+        kana: '',
+        morae: [],
+        accent: null,
+        accentSource: 'unconfirmed',
+        meaning: '',
+        candidates,
+      };
+    }
+
+    return {
+      status: 'kana_ready',
+      inputText: text,
+      surface: text,
+      kana: text,
+      morae: splitMorae(text),
+      accent: null,
+      accentSource: 'unconfirmed',
+      meaning: '',
+      candidates,
+    };
+  }
+
+  /**
+   * 从本地词典条目或读音候选载入声调状态（严格保留已核验 0 型与未知 null 的区分）
+   */
+  function createPitchStateFromLexiconItem(item, lexicon) {
+    if (!item || typeof item !== 'object') {
+      return createPitchStateFromInput('', lexicon);
+    }
+    const kana = String(item.kana || '').trim();
+    const surface = String(item.kanji || kana).trim();
+    if (!isKanaOnlyText(kana)) {
+      return createPitchStateFromInput(surface, lexicon);
+    }
+    const acc = parseAccentValue(item.accent);
+    const isVerified = acc !== null && item.accentSource !== 'lookup_unknown' && item.accentSource !== 'unknown';
+    return {
+      status: 'kana_ready',
+      inputText: kana,
+      surface,
+      kana,
+      morae: splitMorae(kana),
+      accent: acc,
+      accentSource: isVerified ? 'verified_dict' : 'unconfirmed',
+      meaning: String(item.meaning || '').trim(),
+      candidates: findLocalPitchCandidates(kana, lexicon),
+    };
+  }
+
+  /**
+   * 用户手动选择声调编号进行模拟预览，或切换回「待确认」（绝不将手动模拟标为词典标准）
+   */
+  function setPitchManualAccent(pitchState, accentVal) {
+    if (!pitchState || !pitchState.kana || !Array.isArray(pitchState.morae) || pitchState.morae.length === 0) {
+      return Object.assign({}, pitchState || {}, {
+        accent: null,
+        accentSource: 'unconfirmed',
+      });
+    }
+    const parsed = parseAccentValue(accentVal);
+    if (parsed === null) {
+      return Object.assign({}, pitchState, {
+        surface: pitchState.kana,
+        meaning: '',
+        accent: null,
+        accentSource: 'unconfirmed',
+      });
+    }
+    const clamped = Math.max(0, Math.min(pitchState.morae.length, parsed));
+    return Object.assign({}, pitchState, {
+      surface: pitchState.kana,
+      meaning: '',
+      accent: clamped,
+      accentSource: 'manual_sim',
+    });
   }
 
   // 高频易混声调词库（覆盖最经典的同音异调组 + 常用问候与音乐词）
@@ -1482,10 +1657,15 @@
     getVoiceStableKey,
     rankJaVoices,
     getFlatKanaList,
+    isKanaOnlyText,
     splitMorae,
     parseAccentValue,
     containsKanji,
     computePitchPattern,
+    findLocalPitchCandidates,
+    createPitchStateFromInput,
+    createPitchStateFromLexiconItem,
+    setPitchManualAccent,
     guessVerbGroup,
     conjugateVerb,
     parseSubtitleText,

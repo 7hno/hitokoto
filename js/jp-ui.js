@@ -102,9 +102,13 @@
     kanaMissMap: loadJson(MISS_KEY, {}),
 
     pitchText: 'はし',
+    pitchKana: 'はし',
     pitchAccent: 2,
+    pitchAccentSource: 'verified_dict', // 'verified_dict' | 'manual_sim' | 'unconfirmed'
     pitchKanji: '橋',
     pitchMeaning: '桥梁',
+    pitchCandidates: [],
+    pitchStatus: 'kana_ready', // 'empty' | 'kana_ready' | 'kanji_candidates' | 'kanji_unresolved'
     pitchOpenPairKana: 'はし',
     pitchSearch: '',
 
@@ -5537,12 +5541,10 @@
       if (mySeq !== pairCompareSeqId) return;
       const it = playable[i];
       const acc = JP.parseAccentValue(it.accent);
-      st.pitchText = it.kana;
-      st.pitchAccent = acc;
-      st.pitchKanji = it.kanji || '';
-      st.pitchMeaning = it.meaning || '';
+      const lexState = JP.createPitchStateFromLexiconItem(it, getAllPitchLexicon());
+      applyPitchStateObject(lexState);
       renderPitchSection();
-      const pat = JP.computePitchPattern(JP.splitMorae(it.kana), acc);
+      const pat = JP.computePitchPattern(lexState.morae, lexState.accent);
       toast(`音高走向对比（${i + 1}/${playable.length}）：${it.kanji} ${acc}型（${it.meaning}）`);
       await playSynthesizedPitchAsync(it.kanji, pat.morae, pat.levels, pat.particleLevel);
       if (mySeq !== pairCompareSeqId) return;
@@ -5552,20 +5554,68 @@
     }
   }
 
-  function renderPitchSection() {
-    el.pitchInput.value = st.pitchText;
-    const morae = JP.splitMorae(st.pitchText);
-    const n = morae.length;
-    const parsedAcc = JP.parseAccentValue(st.pitchAccent);
-    const clampedAcc = parsedAcc === null ? null : Math.max(0, Math.min(n, parsedAcc));
-    st.pitchAccent = clampedAcc;
+  let pitchComposing = false;
 
-    // 读音主角区：优先展示当前词条与大按钮听读音，诚实标注合成来源
+  function applyPitchStateObject(ps) {
+    if (!ps) return;
+    st.pitchText = ps.inputText || '';
+    st.pitchKana = ps.kana || '';
+    st.pitchKanji = ps.surface && ps.surface !== ps.kana ? ps.surface : '';
+    st.pitchMeaning = ps.meaning || '';
+    st.pitchAccent = JP.parseAccentValue(ps.accent);
+    st.pitchAccentSource = ps.accentSource || 'unconfirmed';
+    st.pitchCandidates = Array.isArray(ps.candidates) ? ps.candidates : [];
+    st.pitchStatus = ps.status || (st.pitchKana ? 'kana_ready' : 'empty');
+  }
+
+  function getCurrentPitchStateObject() {
+    const morae = st.pitchKana ? JP.splitMorae(st.pitchKana) : [];
+    return {
+      status: st.pitchStatus,
+      inputText: st.pitchText,
+      surface: st.pitchKanji || st.pitchText,
+      kana: st.pitchKana,
+      morae,
+      accent: st.pitchAccent,
+      accentSource: st.pitchAccentSource,
+      meaning: st.pitchMeaning,
+      candidates: st.pitchCandidates || [],
+    };
+  }
+
+  function handlePitchManualInput(rawVal) {
+    pairCompareSeqId += 1;
+    const nextState = JP.createPitchStateFromInput(rawVal, getAllPitchLexicon());
+    applyPitchStateObject(nextState);
+    renderPitchSection({ skipInputWrite: true });
+  }
+
+  function renderPitchSection(renderOpts) {
+    const ro = renderOpts || {};
+    if (!ro.skipInputWrite && !pitchComposing && el.pitchInput.value !== st.pitchText) {
+      el.pitchInput.value = st.pitchText;
+    }
+
+    const morae = st.pitchKana ? JP.splitMorae(st.pitchKana) : [];
+    const n = morae.length;
+    const parsedAcc = n > 0 ? JP.parseAccentValue(st.pitchAccent) : null;
+    const effectiveAcc = (parsedAcc !== null && parsedAcc >= 0 && parsedAcc <= n) ? parsedAcc : null;
+    if (effectiveAcc !== st.pitchAccent) {
+      st.pitchAccent = effectiveAcc;
+      if (effectiveAcc === null) st.pitchAccentSource = 'unconfirmed';
+    }
+    const source = effectiveAcc === null ? 'unconfirmed' : (st.pitchAccentSource || 'unconfirmed');
+    const isVerified = source === 'verified_dict' && effectiveAcc !== null;
+    const isManualSim = source === 'manual_sim' && effectiveAcc !== null;
+    const hasRawText = String(st.pitchText || '').trim().length > 0;
+    const isKanjiBlocked = hasRawText && n === 0;
+
+    // 读音主角区：普通读音播放与声调模拟保持独立，输入汉字或待确认词仍可直接听读音
     if (el.pitchWordHead) {
-      if (n === 0) {
+      if (!hasRawText) {
         el.pitchWordHead.textContent = '输入假名开始听读音';
-      } else if (st.pitchKanji && st.pitchKanji !== st.pitchText) {
-        el.pitchWordHead.textContent = `${st.pitchKanji} / ${st.pitchText}`;
+      } else if (st.pitchKanji && st.pitchKana && st.pitchKanji !== st.pitchKana) {
+        el.pitchWordHead.textContent = `${st.pitchKanji} / ${st.pitchKana}`;
       } else {
         el.pitchWordHead.textContent = st.pitchText;
       }
@@ -5581,48 +5631,130 @@
         : '当前浏览器不支持系统朗读';
     }
     if (el.btnPitchSpeak) {
-      el.btnPitchSpeak.disabled = n === 0;
+      el.btnPitchSpeak.disabled = !hasRawText;
     }
 
+    // 声调编号栏：未确认假名读音时暂停选型，不按汉字字符生造拍数
     el.pitchAccentBar.textContent = '';
-    // 显式提供「待确认」按钮，杜绝强制落回 0 型（P0-3）
-    const unkBtn = document.createElement('button');
-    unkBtn.type = 'button';
-    unkBtn.className = 'mini-pill' + (clampedAcc === null ? ' is-active-toggle' : '');
-    unkBtn.textContent = '待确认';
-    unkBtn.addEventListener('click', () => { st.pitchAccent = null; renderPitchSection(); });
-    el.pitchAccentBar.appendChild(unkBtn);
+    if (n > 0) {
+      const unkBtn = document.createElement('button');
+      unkBtn.type = 'button';
+      unkBtn.className = 'mini-pill' + (effectiveAcc === null ? ' is-active-toggle' : '');
+      unkBtn.textContent = '待确认';
+      unkBtn.addEventListener('click', () => {
+        applyPitchStateObject(JP.setPitchManualAccent(getCurrentPitchStateObject(), null));
+        renderPitchSection({ skipInputWrite: true });
+      });
+      el.pitchAccentBar.appendChild(unkBtn);
 
-    for (let a = 0; a <= n; a++) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'mini-pill' + (a === clampedAcc ? ' is-active-toggle' : '');
-      btn.textContent = a === 0 ? '0型 平板' : (a === 1 ? '1型 头高' : (a === n ? `${a}型 尾高` : `${a}型 中高`));
-      btn.addEventListener('click', () => { st.pitchAccent = a; renderPitchSection(); });
-      el.pitchAccentBar.appendChild(btn);
+      for (let a = 0; a <= n; a++) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mini-pill' + (a === effectiveAcc ? ' is-active-toggle' : '');
+        btn.dataset.pitchAcc = String(a);
+        btn.textContent = a === 0 ? '0型 平板' : (a === 1 ? '1型 头高' : (a === n ? `${a}型 尾高` : `${a}型 中高`));
+        btn.addEventListener('click', () => {
+          applyPitchStateObject(JP.setPitchManualAccent(getCurrentPitchStateObject(), a));
+          renderPitchSection({ skipInputWrite: true });
+        });
+        el.pitchAccentBar.appendChild(btn);
+      }
     }
 
-    const pat = JP.computePitchPattern(morae, clampedAcc);
-    el.pitchTypeTitle.textContent = n === 0
-      ? '输入假名后可查看声调走向'
-      : (pat.unknown ? `共 ${n} 拍 / 声调待确认` : `共 ${n} 拍 / ${pat.typeName}`);
+    const pat = JP.computePitchPattern(morae, effectiveAcc);
+    if (!hasRawText) {
+      el.pitchTypeTitle.textContent = '输入假名后可查看拍数与声调';
+    } else if (isKanjiBlocked) {
+      el.pitchTypeTitle.textContent = st.pitchCandidates.length > 0
+        ? '检测到汉字，请先选择读音'
+        : '读音待确认，请补充纯假名';
+    } else if (pat.unknown) {
+      el.pitchTypeTitle.textContent = `共 ${n} 拍 / 声调待确认`;
+    } else if (isVerified) {
+      el.pitchTypeTitle.textContent = `共 ${n} 拍 / ${pat.typeName}（词典已核验）`;
+    } else {
+      el.pitchTypeTitle.textContent = `共 ${n} 拍 / ${pat.typeName}（手动模拟预览）`;
+    }
 
-    if (pat.unknown) {
-      el.pitchSvgBox.textContent = '';
+    el.pitchSvgBox.textContent = '';
+
+    if (!hasRawText) {
       const msg = document.createElement('div');
       msg.className = 'empty-tip';
-      msg.textContent = '该词声调尚未确认，暂不绘制标准折线，也暂不播放推测式音高走向。你仍可直接点击上方「听读音」。';
+      msg.textContent = '输入日语假名（如 あめ / がっこう / ありがとう），或从下方词库选择词条查看拍数与声调。';
       el.pitchSvgBox.appendChild(msg);
-      el.pitchNote.textContent = '确认词典声调编号后，可点上方 0型 / 1型 / N型 按钮查看标准折线。';
+      el.pitchNote.textContent = '';
+      el.btnPitchSynth.disabled = true;
+      el.btnPitchSendStage.disabled = true;
+    } else if (isKanjiBlocked) {
+      const box = document.createElement('div');
+      box.className = 'pitch-reading-prompt';
+      const tip = document.createElement('p');
+      tip.className = 'empty-tip';
+      if (st.pitchCandidates.length > 0) {
+        tip.textContent = `「${st.pitchText}」含汉字，未确认读音前不按字数计拍或绘图。请点选下方本地词典读音，或直接改输纯假名：`;
+        box.appendChild(tip);
+        const candWrap = document.createElement('div');
+        candWrap.className = 'pitch-candidate-row';
+        st.pitchCandidates.forEach((cand) => {
+          const cBtn = document.createElement('button');
+          cBtn.type = 'button';
+          cBtn.className = 'home-outline-btn pitch-candidate-btn';
+          const accLabel = cand.accent === null ? '声调待确认' : `${cand.accent}型`;
+          cBtn.textContent = `${cand.kanji}（${cand.kana}）${accLabel}${cand.meaning ? ` / ${cand.meaning}` : ''}`;
+          cBtn.addEventListener('click', () => selectPitchLexiconItem(cand, 'speak'));
+          candWrap.appendChild(cBtn);
+        });
+        box.appendChild(candWrap);
+      } else {
+        tip.textContent = `「${st.pitchText}」含未确认读音的汉字，本地词典暂未收录，暂停计拍与绘图。请补充纯假名（如 きょう / がっこう）后再查看拍数与声调。`;
+        box.appendChild(tip);
+      }
+      el.pitchSvgBox.appendChild(box);
+      el.pitchNote.textContent = '普通读音播放保持独立，你仍可点上方「听读音」听系统朗读。';
+      el.btnPitchSynth.disabled = true;
+      el.btnPitchSendStage.disabled = true;
+    } else if (pat.unknown) {
+      const box = document.createElement('div');
+      box.className = 'pitch-reading-prompt';
+      const moraeLine = document.createElement('div');
+      moraeLine.className = 'pitch-morae-preview';
+      moraeLine.setAttribute('lang', 'ja');
+      moraeLine.textContent = `逐拍拆解（${n} 拍）：${morae.join(' / ')}`;
+      const msg = document.createElement('p');
+      msg.className = 'empty-tip';
+      msg.textContent = '该词声调待确认，暂不绘制确定曲线、不合成推测式标准声调，也暂不发送至跟读区。你可直接点上方「听读音」，或点声调编号进行手动模拟预览。';
+      box.append(moraeLine, msg);
+
+      if (st.pitchCandidates.length > 0) {
+        const refLabel = document.createElement('div');
+        refLabel.className = 'pitch-aux-hint';
+        refLabel.textContent = '本地词典中存在同假名已核验词条，可按词义点选确认：';
+        const candWrap = document.createElement('div');
+        candWrap.className = 'pitch-candidate-row';
+        st.pitchCandidates.forEach((cand) => {
+          const cBtn = document.createElement('button');
+          cBtn.type = 'button';
+          cBtn.className = 'home-outline-btn pitch-candidate-btn';
+          const accLabel = cand.accent === null ? '待确认' : `${cand.accent}型`;
+          cBtn.textContent = `${cand.kanji}（${cand.kana}）${accLabel}${cand.meaning ? ` / ${cand.meaning}` : ''}`;
+          cBtn.addEventListener('click', () => selectPitchLexiconItem(cand, 'speak'));
+          candWrap.appendChild(cBtn);
+        });
+        box.append(refLabel, candWrap);
+      }
+      el.pitchSvgBox.appendChild(box);
+      el.pitchNote.textContent = '来源：待确认（新输入词默认待确认，绝不沿用上一词声调或自动归为 0 型）。';
       el.btnPitchSynth.disabled = true;
       el.btnPitchSendStage.disabled = true;
     } else {
       el.pitchSvgBox.innerHTML = buildPitchSvg(pat);
-      el.pitchNote.textContent = n > 0
-        ? `高低走向：${pat.levels.join('-')}（接助词「が」为 ${pat.particleLevel}）`
-        : '';
-      el.btnPitchSynth.disabled = n === 0;
-      el.btnPitchSendStage.disabled = n === 0;
+      el.pitchNote.textContent = isVerified
+        ? `来源：本地词典已核验。高低走向：${pat.levels.join('-')}（接助词「が」为 ${pat.particleLevel}）`
+        : `来源：用户手动模拟预览（非词典标准结论）。模拟走向：${pat.levels.join('-')}（接助词「が」为 ${pat.particleLevel}）；仅词典已核验词条可作为标准发送至跟读区。`;
+      el.btnPitchSynth.disabled = false;
+      // 需求 8 / 9：手动模拟允许预览听音高走向，但绝不作为已核验标准发送到跟读区
+      el.btnPitchSendStage.disabled = !isVerified;
     }
 
     renderPitchLexicon();
@@ -5679,17 +5811,14 @@
 
   function selectPitchLexiconItem(item, playMode) {
     pairCompareSeqId += 1;
-    const acc = JP.parseAccentValue(item.accent);
-    st.pitchText = item.kana;
-    st.pitchAccent = acc;
-    st.pitchKanji = item.kanji || '';
-    st.pitchMeaning = item.meaning || '';
+    const lexState = JP.createPitchStateFromLexiconItem(item, getAllPitchLexicon());
+    applyPitchStateObject(lexState);
     renderPitchSection();
-    if (playMode === 'contour' && acc !== null) {
-      const pat = JP.computePitchPattern(JP.splitMorae(item.kana), acc);
-      playSynthesizedPitch(item.kanji, pat.morae, pat.levels, pat.particleLevel);
+    if (playMode === 'contour' && lexState.accent !== null && lexState.morae.length > 0) {
+      const pat = JP.computePitchPattern(lexState.morae, lexState.accent);
+      playSynthesizedPitch(item.kanji || lexState.kana, pat.morae, pat.levels, pat.particleLevel);
     } else {
-      speakJp(item.kana, 0.9);
+      speakJp(lexState.kana || item.kanji || '', 0.9);
     }
   }
 
@@ -7012,19 +7141,31 @@
     renderKanaSection();
   });
 
-  el.pitchInput.addEventListener('input', () => {
-    pairCompareSeqId += 1;
-    st.pitchText = el.pitchInput.value.trim();
-    st.pitchKanji = '';
-    st.pitchMeaning = '';
-    renderPitchSection();
+  el.pitchInput.addEventListener('compositionstart', () => {
+    pitchComposing = true;
+    // 组合输入开始时即刻清除旧词典核验绑定，避免组合期间继续挂着上一词声调
+    if (st.pitchAccentSource !== 'unconfirmed' || st.pitchAccent !== null || st.pitchKanji || st.pitchMeaning) {
+      st.pitchKanji = '';
+      st.pitchMeaning = '';
+      st.pitchAccent = null;
+      st.pitchAccentSource = 'unconfirmed';
+    }
+  });
+  el.pitchInput.addEventListener('compositionend', () => {
+    pitchComposing = false;
+    handlePitchManualInput(el.pitchInput.value);
+  });
+  el.pitchInput.addEventListener('input', (e) => {
+    if (pitchComposing || (e && e.isComposing)) return;
+    handlePitchManualInput(el.pitchInput.value);
   });
   el.pitchSearch.addEventListener('input', () => { st.pitchSearch = el.pitchSearch.value; renderPitchLexicon(); });
   el.btnPitchSynth.addEventListener('click', () => {
     pairCompareSeqId += 1;
-    const pat = JP.computePitchPattern(JP.splitMorae(st.pitchText), st.pitchAccent);
-    if (pat.unknown) { toast('声调待确认，暂不播放推测式音高走向'); return; }
-    playSynthesizedPitch(st.pitchText, pat.morae, pat.levels, pat.particleLevel);
+    const morae = st.pitchKana ? JP.splitMorae(st.pitchKana) : [];
+    const pat = JP.computePitchPattern(morae, st.pitchAccent);
+    if (pat.unknown || pat.morae.length === 0) { toast('声调待确认或尚未确认假名读音，暂不播放推测式音高走向'); return; }
+    playSynthesizedPitch(st.pitchKana, pat.morae, pat.levels, pat.particleLevel);
   });
   let pitchSpeakBusy = false;
 
@@ -7049,16 +7190,19 @@
       setPitchSpeakUI(false);
       return;
     }
-    const targetText = st.pitchText;
-    const pat = JP.computePitchPattern(JP.splitMorae(targetText), st.pitchAccent);
+    const targetText = st.pitchKana || st.pitchText;
+    if (!targetText) return;
+    const morae = st.pitchKana ? JP.splitMorae(st.pitchKana) : [];
+    const pat = JP.computePitchPattern(morae, st.pitchAccent);
+    const canFallbackSynth = st.pitchAccentSource === 'verified_dict' && !pat.unknown && pat.morae.length > 0;
     speakJp(targetText, 0.9, {
       onStateChange: (phase) => {
         if (phase === 'playing') setPitchSpeakUI(true, '朗读中...');
         else setPitchSpeakUI(false);
       },
       onUnavailable: async (reason) => {
-        if (!pat.unknown && pat.morae.length > 0) {
-          toast(`${reason}，已改播音高走势示意`);
+        if (canFallbackSynth) {
+          toast(`${reason}，已改播已核验音高走向示意`);
           setPitchSpeakUI(true, '播放中...');
           try {
             await playSynthesizedPitchAsync(targetText, pat.morae, pat.levels, pat.particleLevel);
@@ -7073,9 +7217,14 @@
     });
   });
   el.btnPitchSendStage.addEventListener('click', () => {
-    const pat = JP.computePitchPattern(JP.splitMorae(st.pitchText), st.pitchAccent);
-    if (pat.unknown || pat.morae.length === 0) { toast('请输入假名并先确认声调编号'); return; }
-    sendPitchToMainStage(`${st.pitchText}（${pat.typeName}）`, pat, `标准拍调 ${pat.levels.join('-')}`);
+    const morae = st.pitchKana ? JP.splitMorae(st.pitchKana) : [];
+    const pat = JP.computePitchPattern(morae, st.pitchAccent);
+    if (st.pitchAccentSource !== 'verified_dict' || pat.unknown || pat.morae.length === 0) {
+      toast('仅本地词典已核验声调可作为标准发送至跟读对比');
+      return;
+    }
+    const displayLabel = st.pitchKanji ? `${st.pitchKanji} / ${st.pitchKana}` : st.pitchKana;
+    sendPitchToMainStage(`${displayLabel}（${pat.typeName}）`, pat, `词典已核验拍调 ${pat.levels.join('-')}`);
   });
 
   el.verbInput.addEventListener('input', () => { st.verbText = el.verbInput.value.trim(); renderVerbSection(); });
@@ -7191,10 +7340,20 @@
       if (st.mainView === 'home') renderHome();
     },
     recordShadowPractice: async (rec) => {
-      // 跟读记录与 FSRS 复习评分严格分离
+      // 跟读记录与 FSRS 复习评分严格分离；拒绝示范与重复尝试；提交失败绝不伪报成功
       const res = StudyCore.appendShadowRecord(st.studyState, rec);
+      if (!res || !res.ok) {
+        return { ok: false, reason: (res && res.reason) || 'rejected' };
+      }
       const cr = await StudyStore.commitState(res.state);
-      if (cr.ok) st.studyState = res.state;
+      if (!cr || !cr.ok) {
+        return { ok: false, reason: (cr && cr.reason) || 'commit_failed' };
+      }
+      st.studyState = res.state;
+      if (st.mainView === 'library' && st.libSubTab === 'collection') {
+        renderCollectionView();
+      }
+      return { ok: true, record: res.record };
     },
     importPackFile: async (f) => {
       try {

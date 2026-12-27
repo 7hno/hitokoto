@@ -301,4 +301,93 @@ test('12. 五十音真人 MP3 素材包完整性、复用映射、23 项缺失�
   }
 });
 
-console.log(`=== 完成：${passed}/12 项日语引擎测试通过 ===`);
+test('13. [P0-2 声调拆拍与旧状态防继承] 7 组基础假名逐拍精确、汉字禁按字计拍、逐字编辑与粘贴一致且来源三态严格分离', () => {
+  // 13a. 基础验收样本（验证总拍数与每一拍实际显示的假名）
+  assert.deepEqual(JP.splitMorae('あめ'), ['あ', 'め']);
+  assert.deepEqual(JP.splitMorae('きゃ'), ['きゃ']);
+  assert.deepEqual(JP.splitMorae('きょう'), ['きょ', 'う']);
+  assert.deepEqual(JP.splitMorae('がっこう'), ['が', 'っ', 'こ', 'う']);
+  assert.deepEqual(JP.splitMorae('ありがとう'), ['あ', 'り', 'が', 'と', 'う']);
+  assert.deepEqual(JP.splitMorae('まってる'), ['ま', 'っ', 'て', 'る']);
+  assert.deepEqual(JP.splitMorae('スーパー'), ['ス', 'ー', 'パ', 'ー']);
+
+  // 13b. 未确认读音的汉字绝不按字符直接计算拍数或绘图
+  for (const kanjiWord of ['雨', '飴', '今日', '学校']) {
+    assert.deepEqual(JP.splitMorae(kanjiWord), [], `${kanjiWord} 不得直接按汉字字符拆拍`);
+  }
+  const badKanjiPat = JP.computePitchPattern(['今', '日'], 1);
+  assert.equal(badKanjiPat.unknown, true);
+  assert.deepEqual(badKanjiPat.morae, []);
+  assert.equal(badKanjiPat.accent, null);
+
+  // 13c. 本地词典含读音的汉字允许先选读音，选中后按假名拆拍并保留已核验 0 型 / 1 型
+  const stAmeKanji = JP.createPitchStateFromInput('雨', JP.PITCH_LEXICON);
+  assert.equal(stAmeKanji.status, 'kanji_candidates');
+  assert.deepEqual(stAmeKanji.morae, []);
+  assert.equal(stAmeKanji.accent, null);
+  assert.equal(stAmeKanji.accentSource, 'unconfirmed');
+  assert.ok(stAmeKanji.candidates.length >= 1 && stAmeKanji.candidates[0].kana === 'あめ');
+
+  const stRainPicked = JP.createPitchStateFromLexiconItem(stAmeKanji.candidates[0], JP.PITCH_LEXICON);
+  assert.deepEqual(stRainPicked.morae, ['あ', 'め']);
+  assert.equal(stRainPicked.accent, 1);
+  assert.equal(stRainPicked.accentSource, 'verified_dict');
+
+  const stCandyKanji = JP.createPitchStateFromInput('飴', JP.PITCH_LEXICON);
+  assert.equal(stCandyKanji.status, 'kanji_candidates');
+  const stCandyPicked = JP.createPitchStateFromLexiconItem(stCandyKanji.candidates[0], JP.PITCH_LEXICON);
+  assert.deepEqual(stCandyPicked.morae, ['あ', 'め']);
+  assert.equal(stCandyPicked.accent, 0, '已核验 0 型必须正常保留');
+  assert.equal(stCandyPicked.accentSource, 'verified_dict');
+
+  // 13d. 本地词典未收录汉字提示补充假名，暂停拆拍与绘图
+  for (const unknownKanji of ['学校', '今日']) {
+    const stUnk = JP.createPitchStateFromInput(unknownKanji, JP.PITCH_LEXICON);
+    assert.equal(stUnk.status, 'kanji_unresolved');
+    assert.deepEqual(stUnk.morae, []);
+    assert.equal(stUnk.accent, null);
+    assert.equal(stUnk.accentSource, 'unconfirmed');
+    assert.deepEqual(stUnk.candidates, []);
+  }
+
+  // 13e. 选 0 型后输入新词、逐字改成がっこう vs 直接粘贴がっこう、清空再输ありがとう、词典选雨后改ありがとう均不得继承旧状态
+  const manual0 = JP.setPitchManualAccent(JP.createPitchStateFromInput('はし', JP.PITCH_LEXICON), 0);
+  assert.equal(manual0.accent, 0);
+  assert.equal(manual0.accentSource, 'manual_sim');
+
+  // 模拟从 2 型逐字退格编辑成 がっこう（经过 1 字与 0 字中间态）
+  let stepState = JP.setPitchManualAccent(JP.createPitchStateFromInput('あめ', JP.PITCH_LEXICON), 2);
+  assert.equal(stepState.accent, 2);
+  for (const intermediate of ['あ', '', 'が', 'がっ', 'がっこ', 'がっこう']) {
+    stepState = JP.createPitchStateFromInput(intermediate, JP.PITCH_LEXICON);
+  }
+  const pasteState = JP.createPitchStateFromInput('がっこう', JP.PITCH_LEXICON);
+  assert.deepEqual(stepState, pasteState, '逐字编辑与直接粘贴同一新词最终状态必须完全一致');
+  assert.equal(stepState.accent, null, '不得钳位成 1 型或保留 2 型');
+  assert.equal(stepState.accentSource, 'unconfirmed');
+
+  // 清空后再输入 ありがとう 不得继承 0 型
+  let cleared = JP.createPitchStateFromInput('', JP.PITCH_LEXICON);
+  assert.equal(cleared.accent, null);
+  const afterClear = JP.createPitchStateFromInput('ありがとう', JP.PITCH_LEXICON);
+  assert.deepEqual(afterClear.morae, ['あ', 'り', 'が', 'と', 'う']);
+  assert.equal(afterClear.accent, null);
+  assert.equal(afterClear.accentSource, 'unconfirmed');
+
+  // 从词典选雨后改成 ありがとう：旧词义、旧表记、旧声调、旧来源全部清空
+  const fromRainToThanks = JP.createPitchStateFromInput('ありがとう', JP.PITCH_LEXICON);
+  assert.equal(fromRainToThanks.meaning, '');
+  assert.equal(fromRainToThanks.surface, 'ありがとう');
+  assert.equal(fromRainToThanks.accent, null);
+  assert.equal(fromRainToThanks.accentSource, 'unconfirmed');
+
+  // 手动模拟与词典已核验严格区分
+  const simPreview = JP.setPitchManualAccent(fromRainToThanks, 2);
+  assert.equal(simPreview.accent, 2);
+  assert.equal(simPreview.accentSource, 'manual_sim');
+  const backUnk = JP.setPitchManualAccent(simPreview, null);
+  assert.equal(backUnk.accent, null);
+  assert.equal(backUnk.accentSource, 'unconfirmed');
+});
+
+console.log(`=== 完成：${passed}/13 项日语引擎测试通过 ===`);

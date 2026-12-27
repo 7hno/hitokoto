@@ -1157,4 +1157,131 @@ await test('15. [A 组调序旧进度安全恢复与旧卡不覆盖校验] 旧�
   assert.equal(st.cards[0].fsrsState.due, savedDue);
 });
 
-console.log(`=== 完成：${passed}/15 组 v0.2/v0.3 核心验收测试通过 ===`);
+await test('16. [P0-1 跟读记录分离与防虚增] 模拟跟读不入账、同录音切模式不重复计数、空录音拒绝、不可靠真人尝试留痕且不改 FSRS', async () => {
+  const t0 = new Date('2026-12-27T10:00:00Z');
+  let st = StudyCore.createEmptyStudyState();
+  // 先塞入 1 张 FSRS 卡与 1 条既有历史跟读记录，验证绝不删改历史数据或影响 FSRS
+  const cardRes = StudyCore.createReviewCard(st, {
+    materialId: 'tatoeba_2562842',
+    sceneId: 'sc_tatoeba_2562842',
+    clipId: 'clip_tatoeba_2562842',
+    targetText: '雨降ってる？',
+    prompt: '对方想确认外面是什么天气？',
+    answer: '正在下雨吗？',
+    audioType: 'real_human',
+    audioKind: 'real_human',
+  }, t0);
+  st = cardRes.state;
+  const beforeDue = st.cards[0].fsrsState.due;
+
+  // 16a. 模拟示范跟读：必须拒绝写入
+  const mockRes1 = StudyCore.appendShadowRecord(st, {
+    source: 'mock_demo',
+    clipId: 'clip_tatoeba_2562842',
+    contourSimilarity: 96,
+    reliable: true,
+    durationSec: 1.5,
+  });
+  assert.equal(mockRes1.ok, false);
+  assert.equal(mockRes1.reason, 'demo_not_recorded');
+  assert.equal(mockRes1.state.shadowRecords.length, 0);
+
+  const mockRes2 = StudyCore.appendShadowRecord(st, {
+    isDemo: true,
+    clipId: 'clip_tatoeba_2562842',
+    contourSimilarity: 96,
+    reliable: true,
+    durationSec: 1.5,
+  });
+  assert.equal(mockRes2.ok, false);
+  assert.equal(mockRes2.state.shadowRecords.length, 0);
+
+  // 16b. 空录音 / 0 时长：拒绝写入
+  const emptyRes = StudyCore.appendShadowRecord(st, {
+    attemptId: 'mic_empty',
+    source: 'mic_recording',
+    clipId: 'clip_tatoeba_2562842',
+    durationSec: 0,
+  });
+  assert.equal(emptyRes.ok, false);
+  assert.equal(emptyRes.reason, 'empty_recording');
+  assert.equal(emptyRes.state.shadowRecords.length, 0);
+
+  // 16c. 完成 1 次真实麦克风录音：精确新增 1 条记录
+  const mic1 = StudyCore.appendShadowRecord(st, {
+    attemptId: 'mic_attempt_1',
+    source: 'mic_recording',
+    sourceLabel: '麦克风跟读',
+    clipId: 'clip_tatoeba_2562842',
+    sceneId: 'sc_tatoeba_2562842',
+    contourSimilarity: 84,
+    reliable: true,
+    durationSec: 1.4,
+  });
+  assert.equal(mic1.ok, true);
+  st = mic1.state;
+  assert.equal(st.shadowRecords.length, 1);
+  assert.equal(st.shadowRecords[0].source, 'mic_recording');
+  assert.equal(st.shadowRecords[0].attemptId, 'mic_attempt_1');
+
+  // 16d. 同一录音切换分析模式 / 重新分析 10 次：全部幂等拦截，记录数仍为 1
+  for (let i = 0; i < 10; i++) {
+    const dup = StudyCore.appendShadowRecord(st, {
+      attemptId: 'mic_attempt_1',
+      source: 'mic_recording',
+      clipId: 'clip_tatoeba_2562842',
+      contourSimilarity: 70 + i,
+      reliable: true,
+      durationSec: 1.4,
+    });
+    assert.equal(dup.ok, false);
+    assert.equal(dup.reason, 'duplicate_attempt');
+    assert.equal(dup.state.shadowRecords.length, 1);
+  }
+  const rean = StudyCore.appendShadowRecord(st, {
+    isReanalysis: true,
+    attemptId: 'mic_attempt_other',
+    source: 'mic_recording',
+    durationSec: 1.4,
+  });
+  assert.equal(rean.ok, false);
+  assert.equal(rean.reason, 'reanalysis_not_recorded');
+
+  // 16e. 重新录音 1 次（即使无法可靠评估）：允许保留 1 次尝试，相似度存 null、reliable=false，总数变为 2
+  const mic2 = StudyCore.appendShadowRecord(st, {
+    attemptId: 'mic_attempt_2',
+    source: 'mic_recording',
+    clipId: 'clip_tatoeba_2562842',
+    contourSimilarity: 99,
+    reliable: false,
+    durationSec: 0.9,
+  });
+  assert.equal(mic2.ok, true);
+  st = mic2.state;
+  assert.equal(st.shadowRecords.length, 2);
+  assert.equal(st.shadowRecords[0].reliable, false);
+  assert.equal(st.shadowRecords[0].contourSimilarity, null);
+
+  // 16f. 导入个人录音：明确标 imported_audio，且同 attemptId 重分析不重复计数
+  const imp1 = StudyCore.appendShadowRecord(st, {
+    attemptId: 'imp_attempt_1',
+    source: 'imported_audio',
+    sourceLabel: 'my_shadow.wav',
+    clipId: 'clip_tatoeba_2562842',
+    contourSimilarity: 88,
+    reliable: true,
+    durationSec: 1.6,
+  });
+  assert.equal(imp1.ok, true);
+  st = imp1.state;
+  assert.equal(st.shadowRecords.length, 3);
+  assert.equal(st.shadowRecords[0].source, 'imported_audio');
+  assert.equal(st.shadowRecords[0].sourceLabel, 'my_shadow.wav');
+
+  // 16g. FSRS 卡片与复习日志全程完全未受影响
+  assert.equal(st.cards.length, 1);
+  assert.equal(st.cards[0].fsrsState.due, beforeDue);
+  assert.equal(st.reviewLogs.length, 0);
+});
+
+console.log(`=== 完成：${passed}/16 组 v0.2/v0.3 核心验收测试通过 ===`);

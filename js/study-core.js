@@ -611,23 +611,57 @@
   }
 
   /**
-   * 记录跟读练习（与复习评分彻底分离，绝不修改 FSRS 调度）(A10 / A13)
+   * 记录跟读练习（与复习评分彻底分离，绝不修改 FSRS 调度）(A10 / A13 / P0-1)
+   * - 严禁将模拟示范（mock_demo / isDemo）或重复分析（相同 attemptId / reanalysis）计入个人跟读记录
+   * - 严禁将空录音 / 0 时长录音计入个人跟读记录
+   * - 有效真人录音或导入录音即使无法可靠评估，也允许保留 1 次尝试（reliable=false, contourSimilarity=null）
+   * - 不修改、不删除已有历史记录
    */
   function appendShadowRecord(state, rec) {
+    if (!rec || typeof rec !== 'object') {
+      return { ok: false, reason: 'invalid_record', state };
+    }
+    const rawSource = String(rec.source || '').trim();
+    if (rec.isDemo === true || rawSource === 'mock_demo' || rawSource === 'demo') {
+      return { ok: false, reason: 'demo_not_recorded', state };
+    }
+    if (rec.isReanalysis === true || rawSource === 'reanalysis') {
+      return { ok: false, reason: 'reanalysis_not_recorded', state };
+    }
+    const durationSec = Number(rec.durationSec) || 0;
+    if (rec.empty === true || durationSec <= 0) {
+      return { ok: false, reason: 'empty_recording', state };
+    }
+
+    const attemptId = String(rec.attemptId || '').trim();
+    const existingRecords = Array.isArray(state && state.shadowRecords) ? state.shadowRecords : [];
+    if (attemptId && existingRecords.some((r) => r && r.attemptId === attemptId)) {
+      return { ok: false, reason: 'duplicate_attempt', state };
+    }
+
+    const source = rawSource === 'imported_audio' ? 'imported_audio' : 'mic_recording';
+    const reliable = rec.reliable !== false;
+    const sim = reliable && Number.isFinite(Number(rec.contourSimilarity))
+      ? Number(rec.contourSimilarity)
+      : null;
+
     const next = cloneState(state);
     const row = {
       shadowId: createStableId('sh'),
+      attemptId,
+      source,
+      sourceLabel: String(rec.sourceLabel || '').trim(),
       clipId: String(rec.clipId || ''),
       sceneId: String(rec.sceneId || ''),
       recordedAt: new Date().toISOString(),
       savedAudioClipId: String(rec.savedAudioClipId || ''),
-      contourSimilarity: Number.isFinite(Number(rec.contourSimilarity)) ? Number(rec.contourSimilarity) : null,
-      reliable: rec.reliable !== false,
-      durationSec: Number(rec.durationSec) || 0,
+      contourSimilarity: sim,
+      reliable,
+      durationSec,
     };
     next.shadowRecords.unshift(row);
     if (next.shadowRecords.length > 200) next.shadowRecords.length = 200;
-    return { state: next, record: row };
+    return { ok: true, state: next, record: row };
   }
 
   /**
