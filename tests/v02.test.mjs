@@ -492,4 +492,99 @@ await test('9. [v0.3 引导关联 3 句组与真实 nextDueAt 校验] 两组 3 �
   assert.equal(StudyCore.countTodayEffectiveReviews(st, t0), 1);
 });
 
-console.log(`=== 完成：${passed}/9 组 v0.2/v0.3 核心验收测试通过 ===`);
+await test('10. [v0.3 P0 引导逻辑严格校验] 播放门禁、异步竞态拒绝、偷看失效与升级互斥、切组隔离、历史卡片不串入及撤销同步', async () => {
+  const teruIds = ['tatoeba_3565442', 'tatoeba_1656230', 'tatoeba_2562842'];
+  const chauIds = ['tatoeba_3169535', 'tatoeba_3169741', 'tatoeba_3569901'];
+
+  // 10a. 未播放直接自评：必须拒绝
+  const s1 = {
+    sessionId: 'gs_round_1',
+    setId: 'guided_teru_3',
+    materialId: teruIds[0],
+    step: 'listen',
+    listenPlayed: false,
+    relistenPlayedClean: false,
+  };
+  assert.equal(StudyCore.canCommitGuidedFirstRating(s1), false);
+
+  // 10b. 异步播放回调竞态：换句 / 切组 / 过期 reqId 均必须拒绝
+  const snapListen = { reqId: 1, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'listen', peekOpen: false, peekSeq: 0 };
+  assert.equal(StudyCore.evaluateGuidedPlaySuccess(s1, snapListen, { currentReqId: 2, currentPeekOpen: false, currentPeekSeq: 0 }).accepted, false);
+  assert.equal(StudyCore.evaluateGuidedPlaySuccess(Object.assign({}, s1, { materialId: teruIds[1] }), snapListen, { currentReqId: 1, currentPeekOpen: false, currentPeekSeq: 0 }).reason, 'sentence_changed');
+  assert.equal(StudyCore.evaluateGuidedPlaySuccess(Object.assign({}, s1, { sessionId: 'gs_round_2' }), snapListen, { currentReqId: 1, currentPeekOpen: false, currentPeekSeq: 0 }).reason, 'session_changed');
+
+  // 10c. 实际起播成功（无需听完整段）：立即解锁首听自评
+  const okListen = StudyCore.evaluateGuidedPlaySuccess(s1, snapListen, { currentReqId: 1, currentPeekOpen: false, currentPeekSeq: 0 });
+  assert.equal(okListen.accepted, true);
+  assert.equal(okListen.field, 'listenPlayed');
+  s1.listenPlayed = true;
+  assert.equal(StudyCore.canCommitGuidedFirstRating(s1), true);
+
+  // 10d. 撤提示步骤：未播锁定；偷看期间起播拒绝；在途播放回调遇到偷看 peekSeq 变化拒绝；重新遮住但未播放仍锁定；重新遮住且独立播放成功才解锁
+  s1.step = 'relisten';
+  s1.relistenPlayedClean = false;
+  assert.equal(StudyCore.canCommitGuidedBlindRelisten(s1, false), false);
+
+  // 偷看时原文可见，即使播放也不得赋予盲听资格
+  const snapWhilePeek = { reqId: 3, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: true, peekSeq: 1 };
+  assert.equal(StudyCore.evaluateGuidedPlaySuccess(s1, snapWhilePeek, { currentReqId: 3, currentPeekOpen: true, currentPeekSeq: 1 }).reason, 'peek_invalidated');
+  // 偷看期间起播、回调前才关闭遮罩：起播快照 peekOpen=true，依然必须拒绝
+  assert.equal(StudyCore.evaluateGuidedPlaySuccess(s1, snapWhilePeek, { currentReqId: 3, currentPeekOpen: false, currentPeekSeq: 1 }).reason, 'peek_invalidated');
+  // 隐藏时发起播放，但回调到达前用户展开了偷看（peekSeq 递增）：拒绝
+  const snapBeforePeek = { reqId: 4, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: false, peekSeq: 1 };
+  assert.equal(StudyCore.evaluateGuidedPlaySuccess(s1, snapBeforePeek, { currentReqId: 4, currentPeekOpen: false, currentPeekSeq: 2 }).reason, 'peek_invalidated');
+  assert.equal(StudyCore.canCommitGuidedBlindRelisten(s1, false), false);
+
+  // 重新遮住后发起独立播放并起播成功：解锁
+  const snapClean = { reqId: 5, sessionId: 'gs_round_1', materialId: teruIds[0], step: 'relisten', peekOpen: false, peekSeq: 2 };
+  const okRelisten = StudyCore.evaluateGuidedPlaySuccess(s1, snapClean, { currentReqId: 5, currentPeekOpen: false, currentPeekSeq: 2 });
+  assert.equal(okRelisten.accepted, true);
+  assert.equal(okRelisten.field, 'relistenPlayedClean');
+  s1.relistenPlayedClean = true;
+  assert.equal(StudyCore.canCommitGuidedBlindRelisten(s1, true), false); // 原文若再次展开仍不可提交
+  assert.equal(StudyCore.canCommitGuidedBlindRelisten(s1, false), true);
+
+  // 10e. 本轮小结隔离：已有历史复习卡不得串入本轮新增；辅助理解升级后互斥；跳过不计入已练；撤销建卡实时扣减
+  const activeCards = new Set(['card_historical_old', 'card_added_this_round']);
+  const resultsRound1 = {
+    [teruIds[0]]: { firstRating: 'missed', relistenRating: 'got_it', breakthrough: true, assisted: false, cardAddedId: '' }, // 哪怕历史已有卡，未在本轮建卡不得计入 added
+    [teruIds[1]]: { firstRating: 'partial', relistenRating: 'with_hint', breakthrough: false, assisted: true, cardAddedId: 'card_added_this_round' },
+    [teruIds[2]]: { firstRating: null, relistenRating: null, breakthrough: false, assisted: false, skipped: true },
+    // 塞入另一组的残留脏记录，验证当前组汇总完全隔离
+    [chauIds[0]]: { firstRating: 'missed', relistenRating: 'got_it', breakthrough: true, assisted: false, cardAddedId: 'card_historical_old' },
+  };
+  const sum1 = StudyCore.computeGuidedRoundSummary(teruIds, resultsRound1, activeCards);
+  assert.equal(sum1.practiced, 2);
+  assert.equal(sum1.breakthrough, 1);
+  assert.equal(sum1.assisted, 1);
+  assert.equal(sum1.added, 1);
+  assert.equal(sum1.items[0].statusText, '撤提示后听懂');
+  assert.equal(sum1.items[1].statusText, '借助提示并已加入复习');
+  assert.equal(sum1.items[2].statusText, '已跳过');
+
+  // 句 2 借助提示升级为撤提示后听懂：同一句绝不重复计入两类
+  resultsRound1[teruIds[1]] = Object.assign({}, resultsRound1[teruIds[1]], {
+    relistenRating: 'got_it',
+    breakthrough: true,
+    assisted: false,
+  });
+  const sumUpgraded = StudyCore.computeGuidedRoundSummary(teruIds, resultsRound1, activeCards);
+  assert.equal(sumUpgraded.breakthrough, 2);
+  assert.equal(sumUpgraded.assisted, 0);
+  assert.equal(sumUpgraded.items[1].statusText, '听懂并已加入复习');
+
+  // 撤销本轮建卡后：activeCards 移除该卡，本轮 added 立即归 0 且标签回落为「撤提示后听懂」
+  activeCards.delete('card_added_this_round');
+  const sumAfterUndo = StudyCore.computeGuidedRoundSummary(teruIds, resultsRound1, activeCards);
+  assert.equal(sumAfterUndo.added, 0);
+  assert.equal(sumAfterUndo.items[1].statusText, '撤提示后听懂');
+
+  // 切到进阶组且未练任何句：汇总必须全 0，绝不串入入门组结果
+  const sumChauEmpty = StudyCore.computeGuidedRoundSummary(chauIds, {}, activeCards);
+  assert.equal(sumChauEmpty.practiced, 0);
+  assert.equal(sumChauEmpty.breakthrough, 0);
+  assert.equal(sumChauEmpty.assisted, 0);
+  assert.equal(sumChauEmpty.added, 0);
+});
+
+console.log(`=== 完成：${passed}/10 组 v0.2/v0.3 核心验收测试通过 ===`);

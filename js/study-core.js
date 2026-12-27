@@ -927,6 +927,100 @@
     };
   }
 
+  // ==================== v0.3 引导练习纯逻辑判定与本轮汇总（零副作用，与 FSRS 严格隔离） ====================
+  function evaluateGuidedPlaySuccess(session, snapshot, runtime) {
+    if (!session || !snapshot || !runtime) {
+      return { accepted: false, reason: 'missing_context' };
+    }
+    if (snapshot.reqId !== runtime.currentReqId) {
+      return { accepted: false, reason: 'stale_request' };
+    }
+    if (session.sessionId !== snapshot.sessionId) {
+      return { accepted: false, reason: 'session_changed' };
+    }
+    if (session.materialId !== snapshot.materialId) {
+      return { accepted: false, reason: 'sentence_changed' };
+    }
+    if (session.step !== snapshot.step) {
+      return { accepted: false, reason: 'step_changed' };
+    }
+    if (snapshot.step === 'listen') {
+      return { accepted: true, field: 'listenPlayed' };
+    }
+    if (snapshot.step === 'relisten') {
+      if (snapshot.peekOpen || runtime.currentPeekOpen || snapshot.peekSeq !== runtime.currentPeekSeq) {
+        return { accepted: false, reason: 'peek_invalidated' };
+      }
+      return { accepted: true, field: 'relistenPlayedClean' };
+    }
+    return { accepted: false, reason: 'non_gated_step' };
+  }
+
+  function canCommitGuidedFirstRating(session) {
+    return !!(session && session.step === 'listen' && session.listenPlayed === true);
+  }
+
+  function canCommitGuidedBlindRelisten(session, guidedPeekOpen) {
+    return !!(session && session.step === 'relisten' && !guidedPeekOpen && session.relistenPlayedClean === true);
+  }
+
+  function computeGuidedRoundSummary(setMaterialIds, sessionResults, activeCardIds) {
+    const ids = Array.isArray(setMaterialIds) ? setMaterialIds : [];
+    const results = sessionResults && typeof sessionResults === 'object' ? sessionResults : {};
+    const activeSet = activeCardIds instanceof Set ? activeCardIds : new Set(Array.isArray(activeCardIds) ? activeCardIds : []);
+
+    let practiced = 0;
+    let breakthrough = 0;
+    let assisted = 0;
+    let added = 0;
+    const items = [];
+
+    for (const matId of ids) {
+      const rec = results[matId] && typeof results[matId] === 'object' ? results[matId] : null;
+      const cardAddedHere = !!(rec && rec.cardAddedId && activeSet.has(rec.cardAddedId));
+      const isBreakthrough = !!(rec && rec.breakthrough === true);
+      const isAssisted = !!(rec && !isBreakthrough && (rec.assisted === true || rec.relistenRating === 'with_hint'));
+      const isPracticed = !!(rec && !rec.skipped && (rec.firstRating || rec.relistenRating || isBreakthrough || isAssisted));
+
+      if (isPracticed) practiced += 1;
+      if (isBreakthrough) breakthrough += 1;
+      if (isAssisted) assisted += 1;
+      if (cardAddedHere) added += 1;
+
+      let statusText = '本轮未练';
+      if (cardAddedHere) {
+        if (isBreakthrough) statusText = '听懂并已加入复习';
+        else if (isAssisted) statusText = '借助提示并已加入复习';
+        else statusText = '已加入复习';
+      } else if (rec) {
+        if (isBreakthrough) statusText = '撤提示后听懂';
+        else if (isAssisted) statusText = '借助提示理解';
+        else if (rec.firstRating === 'understood') statusText = '本来就听懂';
+        else if (rec.relistenRating === 'still_fuzzy') statusText = '暂先放下';
+        else if (rec.skipped) statusText = '已跳过';
+        else statusText = '已听过';
+      }
+
+      items.push({
+        materialId: matId,
+        practiced: isPracticed,
+        breakthrough: isBreakthrough,
+        assisted: isAssisted,
+        cardAddedHere,
+        statusText,
+      });
+    }
+
+    return {
+      total: ids.length,
+      practiced,
+      breakthrough,
+      assisted,
+      added,
+      items,
+    };
+  }
+
   return {
     SCHEMA_VERSION,
     FSRS_LIB_VERSION,
@@ -961,5 +1055,9 @@
     migrateLegacyV1Data,
     buildFullBackupPayload,
     validateAndPreviewBackup,
+    evaluateGuidedPlaySuccess,
+    canCommitGuidedFirstRating,
+    canCommitGuidedBlindRelisten,
+    computeGuidedRoundSummary,
   };
 });

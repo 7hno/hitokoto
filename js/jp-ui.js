@@ -120,6 +120,8 @@
 
   let activeAudioPlayer = null;
   let activeAudioUrl = null;
+  let guidedPlaySeq = 0;
+  let guidedPeekSeq = 0;
   const exampleBlobCache = new Map();
 
   async function resolveExampleAudioBlob(ex) {
@@ -174,6 +176,7 @@
     const rawGuided = raw.guidedSession && typeof raw.guidedSession === 'object' ? raw.guidedSession : null;
     const guidedSession = rawGuided && rawGuided.setId
       ? {
+          sessionId: String(rawGuided.sessionId || StudyCore.createStableId('gs')),
           setId: String(rawGuided.setId),
           index: Math.max(0, Math.trunc(Number(rawGuided.index) || 0)),
           materialId: String(rawGuided.materialId || ''),
@@ -303,7 +306,29 @@
     }
   }
 
+  function clearGuidedCardRefs(cardId) {
+    if (!cardId) return;
+    const gs = st.v02Prefs.guidedSession;
+    if (!gs) return;
+    let dirty = false;
+    if (gs.cardAddedId === cardId) {
+      gs.cardAddedId = '';
+      gs.cardAddedTarget = '';
+      dirty = true;
+    }
+    if (gs.results && typeof gs.results === 'object') {
+      Object.keys(gs.results).forEach((matId) => {
+        if (gs.results[matId] && gs.results[matId].cardAddedId === cardId) {
+          gs.results[matId].cardAddedId = '';
+          dirty = true;
+        }
+      });
+    }
+    if (dirty) persistGuidedSession();
+  }
+
   function stopLocalPlayer() {
+    guidedPlaySeq += 1;
     if (activeAudioPlayer) {
       try { activeAudioPlayer.pause(); } catch (_) {}
       activeAudioPlayer = null;
@@ -1262,12 +1287,13 @@
     return ex.chunks.find((c) => c.beginnerPick) || ex.chunks[0];
   }
 
-  function createFreshGuidedSession(setId, index, preserveResults) {
+  function createFreshGuidedSession(setId, index, preserveResults, preserveSessionId) {
     const setObj = getGuidedSetById(setId);
     const total = setObj && setObj.materialIds ? setObj.materialIds.length : 0;
     const clamped = total > 0 ? Math.max(0, Math.min(total - 1, Number(index) || 0)) : 0;
     const ex = getGuidedExample(setObj, clamped);
     return {
+      sessionId: preserveSessionId || StudyCore.createStableId('gs'),
       setId: setObj ? setObj.id : 'guided_teru_3',
       index: clamped,
       materialId: ex ? ex.materialId : '',
@@ -1280,7 +1306,7 @@
       cardAddedId: '',
       cardAddedTarget: '',
       inProgress: true,
-      results: preserveResults && typeof preserveResults === 'object' ? Object.assign({}, preserveResults) : {},
+      results: preserveResults && typeof preserveResults === 'object' ? JSON.parse(JSON.stringify(preserveResults)) : {},
       updatedAt: new Date().toISOString(),
     };
   }
@@ -1294,6 +1320,7 @@
       st.v02Prefs.guidedSession = gs;
       saveV02Prefs();
     }
+    if (!gs.sessionId) gs.sessionId = StudyCore.createStableId('gs');
     const setObj = getGuidedSetById(gs.setId);
     const total = setObj.materialIds.length;
     if (gs.index < 0 || gs.index >= total) gs.index = 0;
@@ -1404,10 +1431,14 @@
         }
       }
       if (matchedSet && matchedIdx >= 0) {
-        const prevResults = st.v02Prefs.guidedSession && st.v02Prefs.guidedSession.setId === matchedSet.id
-          ? st.v02Prefs.guidedSession.results
-          : {};
-        st.v02Prefs.guidedSession = createFreshGuidedSession(matchedSet.id, matchedIdx, prevResults);
+        const prevGs = st.v02Prefs.guidedSession;
+        const canReuseActiveRound = !!(prevGs && prevGs.setId === matchedSet.id && prevGs.inProgress && prevGs.step !== 'summary');
+        st.v02Prefs.guidedSession = createFreshGuidedSession(
+          matchedSet.id,
+          matchedIdx,
+          canReuseActiveRound ? prevGs.results : {},
+          canReuseActiveRound ? prevGs.sessionId : ''
+        );
       } else {
         const gs = ensureActiveGuidedSession();
         if (gs && gs.step === 'summary') {
@@ -1445,13 +1476,37 @@
       renderGuidedStage();
       return;
     }
+    const gs0 = st.v02Prefs.guidedSession;
+    const snap = {
+      reqId: ++guidedPlaySeq,
+      sessionId: gs0 ? gs0.sessionId : '',
+      materialId: ex.materialId,
+      step: gs0 ? gs0.step : '',
+      peekOpen: !!st.guidedPeekOpen,
+      peekSeq: guidedPeekSeq,
+    };
+
     const rate = customRate != null ? customRate : 1.0;
     const resolved = await resolveExampleAudioBlob(ex);
+    // 异步拉取音频期间若已换句、切组、离开或触发新播放请求，立即放弃旧回调
+    if (snap.reqId !== guidedPlaySeq) return;
     if (!resolved || !resolved.blob) {
+      st.guidedPlaying = false;
+      if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
       toast('音频加载失败，请检查网络连接或稍后重试');
       return;
     }
-    stopLocalPlayer();
+
+    // 停掉旧音频但保留当前 reqId 作为最新有效播放请求
+    if (activeAudioPlayer) {
+      try { activeAudioPlayer.pause(); } catch (_) {}
+      activeAudioPlayer = null;
+    }
+    if (activeAudioUrl) {
+      URL.revokeObjectURL(activeAudioUrl);
+      activeAudioUrl = null;
+    }
+
     const url = URL.createObjectURL(resolved.blob);
     const a = new Audio(url);
     a.playbackRate = rate;
@@ -1460,10 +1515,10 @@
     if ('mozPreservesPitch' in a) a.mozPreservesPitch = true;
     activeAudioPlayer = a;
     activeAudioUrl = url;
-    st.guidedPlaying = true;
     recordStudySession(ex);
-    renderGuidedStage();
+
     a.onended = () => {
+      if (activeAudioPlayer !== a) return;
       st.guidedPlaying = false;
       if (activeAudioUrl === url) {
         URL.revokeObjectURL(url);
@@ -1472,27 +1527,35 @@
       }
       if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
     };
+
     a.play().then(() => {
-      // 仅当浏览器确认实际起播成功时，才解锁对应步骤的自评/撤提示听懂判定
+      if (snap.reqId !== guidedPlaySeq || activeAudioPlayer !== a) {
+        try { a.pause(); } catch (_) {}
+        return;
+      }
+      st.guidedPlaying = true;
       const curGs = st.v02Prefs.guidedSession;
-      if (curGs && curGs.materialId === ex.materialId) {
-        let changed = false;
-        if (curGs.step === 'listen' && !curGs.listenPlayed) {
-          curGs.listenPlayed = true;
-          changed = true;
-        } else if (curGs.step === 'relisten' && !st.guidedPeekOpen && !curGs.relistenPlayedClean) {
-          curGs.relistenPlayedClean = true;
-          changed = true;
-        }
-        if (changed) {
-          persistGuidedSession();
-          if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
+      const verdict = StudyCore.evaluateGuidedPlaySuccess(curGs, snap, {
+        currentReqId: guidedPlaySeq,
+        currentPeekOpen: !!st.guidedPeekOpen,
+        currentPeekSeq: guidedPeekSeq,
+      });
+      if (verdict.accepted && verdict.field && curGs) {
+        curGs[verdict.field] = true;
+        persistGuidedSession();
+      }
+      if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
+    }).catch(() => {
+      if (activeAudioPlayer === a) {
+        st.guidedPlaying = false;
+        if (activeAudioUrl === url) {
+          URL.revokeObjectURL(url);
+          activeAudioUrl = null;
+          activeAudioPlayer = null;
         }
       }
-    }).catch(() => {
-      st.guidedPlaying = false;
       if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
-      toast('音频播放被浏览器拦截，请再点击一次');
+      toast('音频播放未能启动，请再点击一次播放');
     });
   }
 
@@ -1506,6 +1569,7 @@
     }
 
     st.cardSubmitting = true;
+    const snapSessionId = st.v02Prefs.guidedSession ? st.v02Prefs.guidedSession.sessionId : '';
     renderGuidedStage();
     try {
       const resolved = await resolveExampleAudioBlob(ex);
@@ -1579,10 +1643,12 @@
       }
 
       st.studyState = createRes.state;
-      const gs = ensureActiveGuidedSession();
-      if (gs && gs.materialId === ex.materialId) {
-        gs.cardAddedId = createRes.card.cardId;
-        gs.cardAddedTarget = focusChunk.text;
+      const gs = st.v02Prefs.guidedSession;
+      if (gs && gs.sessionId === snapSessionId) {
+        if (gs.materialId === ex.materialId) {
+          gs.cardAddedId = createRes.card.cardId;
+          gs.cardAddedTarget = focusChunk.text;
+        }
         gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
           cardAddedId: createRes.card.cardId,
         });
@@ -1613,15 +1679,7 @@
     }
     st.studyState = undoRes.state;
     removeDailyCardAdded(cardId);
-    const gs = st.v02Prefs.guidedSession;
-    if (gs && gs.cardAddedId === cardId) {
-      gs.cardAddedId = '';
-      gs.cardAddedTarget = '';
-      if (materialId && gs.results && gs.results[materialId]) {
-        gs.results[materialId].cardAddedId = '';
-      }
-      persistGuidedSession();
-    }
+    clearGuidedCardRefs(cardId);
     updateDueBadges();
     renderHome();
     if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') renderGuidedStage();
@@ -1767,40 +1825,19 @@
 
       const activeCardList = (st.studyState.cards || []).filter((c) => !c.archived);
       const activeCardIdSet = new Set(activeCardList.map((c) => c.cardId));
-      const activeCardJpSet = new Set(activeCardList.map((c) => c.sentenceJp).filter(Boolean));
 
-      let roundPracticed = 0;
-      let roundBreakthrough = 0;
-      let roundAssisted = 0;
-      let roundAdded = 0;
+      // 严格按当前组、当前会话的 results 汇总，绝不把历史已有复习卡串入本轮新增
+      const roundSummary = StudyCore.computeGuidedRoundSummary(setObj.materialIds, gs.results, activeCardIdSet);
+      const roundPracticed = roundSummary.practiced;
+      const roundBreakthrough = roundSummary.breakthrough;
+      const roundAssisted = roundSummary.assisted;
+      const roundAdded = roundSummary.added;
 
       const replayList = document.createElement('div');
       replayList.className = 'guided-replay-list';
-      setObj.materialIds.forEach((matId, idx) => {
-        const itemEx = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.materialId === matId);
+      roundSummary.items.forEach((itemRes, idx) => {
+        const itemEx = (JP.CURATED_V02_EXAMPLES || []).find((e) => e.materialId === itemRes.materialId);
         if (!itemEx) return;
-        const rec = gs.results && gs.results[matId];
-        const cardAddedHere = !!(rec && rec.cardAddedId && activeCardIdSet.has(rec.cardAddedId));
-        const hasCardForItem = cardAddedHere || (!!rec && (rec.relistenRating === 'still_fuzzy' || rec.relistenRating === 'with_hint') && activeCardJpSet.has(itemEx.jp));
-
-        if (rec && !rec.skipped) roundPracticed += 1;
-        if (rec && rec.breakthrough) roundBreakthrough += 1;
-        if (rec && (rec.assisted || rec.relistenRating === 'with_hint')) roundAssisted += 1;
-        if (hasCardForItem) roundAdded += 1;
-
-        let statusText = '本轮未练';
-        if (hasCardForItem) {
-          if (rec && rec.breakthrough) statusText = '听懂并已加入复习';
-          else if (rec && (rec.assisted || rec.relistenRating === 'with_hint')) statusText = '借助提示并已加入复习';
-          else statusText = '已加入复习';
-        } else if (rec) {
-          if (rec.breakthrough) statusText = '撤提示后听懂';
-          else if (rec.assisted || rec.relistenRating === 'with_hint') statusText = '借助提示理解';
-          else if (rec.firstRating === 'understood') statusText = '本来就听懂';
-          else if (rec.relistenRating === 'still_fuzzy') statusText = '暂先放下';
-          else if (rec.skipped) statusText = '已跳过';
-          else statusText = '已听过';
-        }
         const row = document.createElement('div');
         row.className = 'guided-replay-row';
         const copy = document.createElement('div');
@@ -1811,7 +1848,7 @@
         jp.textContent = `${idx + 1}. ${itemEx.jp}`;
         const meta = document.createElement('div');
         meta.className = 'guided-replay-meta';
-        meta.textContent = `${itemEx.zh}（${statusText}）`;
+        meta.textContent = `${itemEx.zh}（${itemRes.statusText}）`;
         copy.append(jp, meta);
 
         const playBtn = document.createElement('button');
@@ -1861,13 +1898,14 @@
       replayTitle.className = 'study-section-label';
       replayTitle.textContent = `本组 ${total} 句快速回听`;
 
-      // 今日跨组累计单独收在下方轻条，与本组本轮彻底区分
+      // 今日跨组累计单独收在下方轻条，与本组本轮彻底区分（且只计仍有效的今日新增卡片）
+      const dailyAddedActive = (dp.addedCardIds || []).filter((id) => activeCardIdSet.has(id)).length;
       const dailyStrip = document.createElement('div');
       dailyStrip.className = 'guided-daily-strip';
       const dailyTitle = document.createElement('strong');
       dailyTitle.textContent = '今日累计（跨组汇总）：';
       const dailyText = document.createTextNode(
-        `练过 ${dp.practicedIds.length} 句 / 撤提示听懂 ${dp.breakthroughIds.length} 句 / 借助提示 ${(dp.assistedIds || []).length} 句 / 盲听回忆 ${fsrsToday} 次 / 加入复习 ${dp.addedCardIds.length} 张`
+        `练过 ${dp.practicedIds.length} 句 / 撤提示听懂 ${dp.breakthroughIds.length} 句 / 借助提示 ${(dp.assistedIds || []).length} 句 / 盲听回忆 ${fsrsToday} 次 / 加入复习 ${dailyAddedActive} 张`
       );
       dailyStrip.append(dailyTitle, dailyText);
 
@@ -1981,7 +2019,7 @@
 
       const qBlock = document.createElement('div');
       qBlock.className = 'guided-question-block';
-      const hasListened = !!gs.listenPlayed;
+      const hasListened = StudyCore.canCommitGuidedFirstRating(gs);
       const qTitle = document.createElement('p');
       qTitle.className = 'guided-question-title';
       qTitle.textContent = hasListened
@@ -2005,16 +2043,23 @@
         sp.textContent = hasListened ? opt.sub : '先听原声';
         b.appendChild(sp);
         b.addEventListener('click', () => {
-          if (!gs.listenPlayed) {
+          if (!StudyCore.canCommitGuidedFirstRating(gs)) {
             toast('请先播放一遍原声后再自评');
             return;
           }
           stopLocalPlayer();
           st.guidedPlaying = false;
           gs.firstRating = opt.key;
+          gs.relistenRating = null;
           gs.step = 'check';
           gs.inProgress = true;
-          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { firstRating: opt.key });
+          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+            firstRating: opt.key,
+            relistenRating: null,
+            breakthrough: false,
+            assisted: false,
+            skipped: false,
+          });
           st.v02Prefs.onboarded = true;
           recordDailyPracticed(ex.materialId);
           recordStudySession(ex);
@@ -2032,7 +2077,17 @@
       skipBtn.className = 'home-link-btn';
       skipBtn.textContent = gs.index < total - 1 ? '先跳过这句' : '查看本组小结';
       skipBtn.addEventListener('click', () => {
-        gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { skipped: true });
+        // 直接跳过不产生任何听懂/辅助/已练记录
+        const prevRec = gs.results[ex.materialId];
+        if (!prevRec || !prevRec.firstRating) {
+          gs.results[ex.materialId] = Object.assign({}, prevRec, {
+            firstRating: null,
+            relistenRating: null,
+            breakthrough: false,
+            assisted: false,
+            skipped: true,
+          });
+        }
         moveGuidedToIndex(gs.index + 1);
       });
       const finishBtn = document.createElement('button');
@@ -2186,14 +2241,21 @@
         });
         primaryRow.append(okNextBtn, verifyBtn);
 
-        // 允许核对后改口
+        // 允许核对后改口（清空此前可能残留的再听/辅助字段）
         const reviseBtn = document.createElement('button');
         reviseBtn.type = 'button';
         reviseBtn.className = 'home-link-btn';
         reviseBtn.textContent = '其实刚才听偏了（改为没听懂）';
         reviseBtn.addEventListener('click', () => {
           gs.firstRating = 'missed';
-          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { firstRating: 'missed' });
+          gs.relistenRating = null;
+          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+            firstRating: 'missed',
+            relistenRating: null,
+            breakthrough: false,
+            assisted: false,
+            skipped: false,
+          });
           persistGuidedSession();
           renderGuidedStage();
         });
@@ -2221,8 +2283,15 @@
         reviseOkBtn.textContent = '核对后发现本来就懂';
         reviseOkBtn.addEventListener('click', () => {
           gs.firstRating = 'understood';
+          gs.relistenRating = null;
           gs.step = 'decide';
-          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { firstRating: 'understood' });
+          gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], {
+            firstRating: 'understood',
+            relistenRating: null,
+            breakthrough: false,
+            assisted: false,
+            skipped: false,
+          });
           persistGuidedSession();
           renderGuidedStage();
         });
@@ -2307,7 +2376,8 @@
       peekBtn.addEventListener('click', () => {
         st.guidedPeekOpen = !st.guidedPeekOpen;
         if (st.guidedPeekOpen) {
-          // 一旦偷看，必须重新遮住并独立再播一遍原声，才允许记为「撤提示后听懂」
+          // 每次展开提示均递增 peekSeq 并立即失效此前（含在途异步）的独立播放资格
+          guidedPeekSeq += 1;
           gs.usedHint = true;
           gs.relistenPlayedClean = false;
           persistGuidedSession();
@@ -2332,7 +2402,7 @@
         el.guidedCard.appendChild(peekBox);
       }
 
-      const canClaimBlindGotIt = !st.guidedPeekOpen && !!gs.relistenPlayedClean;
+      const canClaimBlindGotIt = StudyCore.canCommitGuidedBlindRelisten(gs, st.guidedPeekOpen);
       const showAssistedOption = !!(st.guidedPeekOpen || gs.usedHint);
 
       const qBlock = document.createElement('div');
@@ -2364,7 +2434,7 @@
         : (st.guidedPeekOpen ? '需先遮住并再听一遍' : '先独立播放原声');
       gotBtn.appendChild(gotSub);
       gotBtn.addEventListener('click', () => {
-        if (st.guidedPeekOpen || !gs.relistenPlayedClean) {
+        if (!StudyCore.canCommitGuidedBlindRelisten(gs, st.guidedPeekOpen)) {
           toast('请先遮住原文并独立播放一遍原声，再确认撤提示听懂');
           return;
         }
@@ -2458,7 +2528,18 @@
       dropBtn.type = 'button';
       dropBtn.className = 'home-link-btn';
       dropBtn.textContent = gs.index < total - 1 ? '先放下，换下一句' : '查看本组小结';
-      dropBtn.addEventListener('click', () => moveGuidedToIndex(gs.index + 1));
+      dropBtn.addEventListener('click', () => {
+        const curRec = gs.results[ex.materialId];
+        if (!curRec || (!curRec.breakthrough && !curRec.assisted)) {
+          gs.results[ex.materialId] = Object.assign({}, curRec, {
+            relistenRating: 'still_fuzzy',
+            breakthrough: false,
+            assisted: false,
+            skipped: false,
+          });
+        }
+        moveGuidedToIndex(gs.index + 1);
+      });
       secRow.append(backCheck, dropBtn);
 
       el.guidedCard.append(qBlock, secRow);
@@ -3314,6 +3395,7 @@
     }
 
     st.cardSubmitting = true;
+    const snapSessionId = st.v02Prefs.guidedSession ? st.v02Prefs.guidedSession.sessionId : '';
     if (el.btnCmSubmit) {
       el.btnCmSubmit.disabled = true;
       el.btnCmSubmit.textContent = '正在加入复习...';
@@ -3412,7 +3494,7 @@
 
       if (st.mainView === 'listen' && st.v02Prefs.studyMode === 'guided') {
         const gs = st.v02Prefs.guidedSession;
-        if (gs && ex && gs.materialId === ex.materialId) {
+        if (gs && ex && gs.sessionId === snapSessionId && gs.materialId === ex.materialId) {
           gs.cardAddedId = newCardId;
           gs.cardAddedTarget = targetText;
           gs.results[ex.materialId] = Object.assign({}, gs.results[ex.materialId], { cardAddedId: newCardId });
@@ -3440,6 +3522,7 @@
             if (c2.ok) {
               st.studyState = undoRes.state;
               removeDailyCardAdded(newCardId);
+              clearGuidedCardRefs(newCardId);
               updateDueBadges();
               renderHome();
               if (st.mainView === 'library') renderCollectionPane();
@@ -4372,6 +4455,8 @@
           const cr = await StudyStore.commitState(u.state);
           if (cr.ok) {
             st.studyState = u.state;
+            removeDailyCardAdded(c.cardId);
+            clearGuidedCardRefs(c.cardId);
             updateDueBadges();
             renderCollectionPane();
             renderHome();
@@ -5908,6 +5993,8 @@
         const c2 = await StudyStore.commitState(undoRes.state);
         if (c2.ok) {
           st.studyState = undoRes.state;
+          removeDailyCardAdded(target.cardId);
+          clearGuidedCardRefs(target.cardId);
           updateDueBadges();
           renderHome();
           renderStudyView();
