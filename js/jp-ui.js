@@ -501,8 +501,8 @@
   }
 
   /**
-   * 五十音点读：优先按需播放本地真人 MP3（复用 activeAudioPlayer / stopLocalPlayer，绝不预加载 70 个到内存），
-   * 仅缺失的 23 个拗音或异常加载失败时降级走系统朗读 speakJp（带页内温和播报态与无语音提示）
+   * 五十音点读：按需播放本地真人 MP3（复用 activeAudioPlayer / stopLocalPlayer，不预加载全包到内存），
+   * 仅当音频缺失或异常加载失败时降级走系统朗读 speakJp（带页内温和播报态与无语音提示）
    */
   function playKanaAudio(cell) {
     if (!cell) return;

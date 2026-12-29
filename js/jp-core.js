@@ -1563,19 +1563,10 @@
   }
 
   /**
-   * 五十音真人 MP3 暂缺拗音集合（23 项）
-   * 后续补录完成后直接从本集合删除对应 romaji 并放入 kana/audio/<romaji>.mp3 即可启用
+   * 五十音真人 MP3 暂缺拗音集合（v0.2 已由 Fukujinzuke 补录齐全，当前为空集）
+   * 保留集合导出以便未来扩展新假名格时继续按项标注缺口
    */
-  const MISSING_KANA_AUDIO = new Set([
-    'kya', 'kyu', 'kyo',
-    'sha', 'shu', 'sho',
-    'chu', 'cho',
-    'nya', 'nyu', 'nyo',
-    'hya', 'hyu', 'hyo',
-    'mya', 'myu', 'myo',
-    'rya', 'ryu', 'ryo',
-    'gya', 'ja', 'jo',
-  ]);
+  const MISSING_KANA_AUDIO = new Set([]);
 
   /**
    * 解析五十音条目对应的本地真人 MP3（复用关系：を -> wo.mp3，ぢ -> ji.mp3，づ -> zu.mp3）
