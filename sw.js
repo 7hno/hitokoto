@@ -1,7 +1,7 @@
 /**
  * ひとこと（Hitokoto）：Service Worker 离线缓存（联网优先刷新，断网秒回缓存）
  */
-const CACHE_NAME = 'shadow-pitch-lab-v39';
+const CACHE_NAME = 'shadow-pitch-lab-v40';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -76,6 +76,7 @@ const CORE_ASSETS = [
   './packs/tatoeba/audio/3569901.mp3',
   './packs/tatoeba/audio/2237946.mp3',
   './packs/tatoeba/audio/78697.mp3',
+  './kana/pack.json',
   './kana/audio/a.mp3',
   './kana/audio/ba.mp3',
   './kana/audio/be.mp3',

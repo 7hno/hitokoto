@@ -21,15 +21,16 @@ function test(name, fn) {
 
 console.log('=== 日语工坊语言学与拍调引擎测试 ===');
 
-test('1. 五十音完整度：清音 46 / 浊半浊 25 / 拗音 24 且无缺字段', () => {
+test('1. 五十音完整度：清音 46 / 浊半浊 25 / 拗音 33（合计 104 格）且无缺字段', () => {
   const seion = JP.getFlatKanaList('seion');
   const dakuon = JP.getFlatKanaList('dakuon');
   const yoon = JP.getFlatKanaList('yoon');
   assert.equal(seion.length, 46);
   assert.equal(dakuon.length, 25);
-  assert.equal(yoon.length, 24);
+  assert.equal(yoon.length, 33);
+  assert.equal(seion.length + dakuon.length + yoon.length, 104);
   for (const k of [...seion, ...dakuon, ...yoon]) {
-    assert.ok(k.hira && k.kata && k.romaji && k.origin);
+    assert.ok(k.hira && k.kata && k.romaji && k.origin && k.tip);
   }
 });
 
@@ -245,7 +246,7 @@ test('11. 日语系统朗读语音排序：本机离线绝对优先、Google 云
   assert.equal(r2[r2.length - 1].voiceURI, 'google_ja');
 });
 
-test('12. 五十音真人 MP3 素材包完整性（102 音全齐）、复用映射、空缺口集合与 SW 离线缓存一致性', () => {
+test('12. 五十音真人 MP3 素材包完整性（102 音全齐 / 104 点读格映射 / 33 拗音）、复用关系与 SW 离线缓存一致性', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const { fileURLToPath } = require('node:url');
@@ -263,44 +264,40 @@ test('12. 五十音真人 MP3 素材包完整性（102 音全齐）、复用映�
   assert.deepEqual(packMeta.missing, []);
   assert.deepEqual(packMeta.missingExtra, []);
 
-  // 核验复用关系：を -> wo.mp3，ぢ -> ji.mp3，づ -> zu.mp3
+  // 核验全部 104 个点读格映射及复用关系：を -> wo.mp3，ぢ -> ji.mp3，づ -> zu.mp3
   const seion = JP.getFlatKanaList('seion');
   const dakuon = JP.getFlatKanaList('dakuon');
   const yoon = JP.getFlatKanaList('yoon');
+  assert.equal(yoon.length, 33);
+  assert.equal(seion.length + dakuon.length + yoon.length, 104);
 
-  for (const cell of seion) {
+  const mappedKeys = new Set();
+  for (const cell of [...seion, ...dakuon, ...yoon]) {
     const r = JP.resolveKanaAudio(cell);
-    assert.equal(r.available, true, `清音应有本地 MP3: ${cell.hira}`);
+    assert.equal(r.available, true, `假名格应有本地 MP3: ${cell.hira} (${cell.romaji})`);
     const abs = path.join(root, r.url.replace(/^\.\//, ''));
     assert.ok(fs.existsSync(abs), `缺少文件: ${abs}`);
+    mappedKeys.add(`${r.key}.mp3`);
   }
+  assert.equal(mappedKeys.size, 102, '104 个点读格经 ぢ/づ 复用后应精确映射到全部 102 个独立 MP3');
   assert.equal(JP.resolveKanaAudio(seion.find((c) => c.hira === 'を')).url, './kana/audio/wo.mp3');
-
-  for (const cell of dakuon) {
-    const r = JP.resolveKanaAudio(cell);
-    assert.equal(r.available, true, `浊/半浊音应有本地 MP3: ${cell.hira}`);
-    const abs = path.join(root, r.url.replace(/^\.\//, ''));
-    assert.ok(fs.existsSync(abs), `缺少文件: ${abs}`);
-  }
   assert.equal(JP.resolveKanaAudio(dakuon.find((c) => c.hira === 'ぢ')).url, './kana/audio/ji.mp3');
   assert.equal(JP.resolveKanaAudio(dakuon.find((c) => c.hira === 'づ')).url, './kana/audio/zu.mp3');
 
   assert.equal(JP.MISSING_KANA_AUDIO.size, 0);
-  for (const cell of yoon) {
-    const r = JP.resolveKanaAudio(cell);
-    assert.equal(r.available, true, `拗音应有本地 MP3: ${cell.hira} (${cell.romaji})`);
-    const abs = path.join(root, r.url.replace(/^\.\//, ''));
-    assert.ok(fs.existsSync(abs), `缺少拗音文件: ${abs}`);
-  }
 
-  // 额外 9 个拗音音频已同步就位，便于后续扩展拗音表
+  // 核验新开放的 9 个拗音均在 KANA_YOON_ROWS 中且直连独立 MP3
   for (const extraKey of ['gyu', 'gyo', 'ju', 'bya', 'byu', 'byo', 'pya', 'pyu', 'pyo']) {
-    const abs = path.join(audioDir, `${extraKey}.mp3`);
-    assert.ok(fs.existsSync(abs), `缺少额外拗音文件: ${abs}`);
+    const cell = yoon.find((c) => c.romaji === extraKey);
+    assert.ok(cell, `KANA_YOON_ROWS 缺少拗音: ${extraKey}`);
+    const r = JP.resolveKanaAudio(cell);
+    assert.equal(r.available, true);
+    assert.equal(r.url, `./kana/audio/${extraKey}.mp3`);
   }
 
-  // 核验全部 102 个 MP3 纳入 sw.js 离线预缓存
+  // 核验全部 102 个 MP3 及 pack.json 纳入 sw.js 离线预缓存
   const swText = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  assert.ok(swText.includes('./kana/pack.json'), 'sw.js 缺少 ./kana/pack.json');
   for (const f of mp3Files) {
     assert.ok(swText.includes(`./kana/audio/${f}`), `sw.js 缺少离线缓存项: ./kana/audio/${f}`);
   }

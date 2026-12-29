@@ -97,6 +97,7 @@
     kanaQuizMode: false,
     kanaQuizTarget: null,
     kanaQuizOptions: [],
+    kanaQuizHintShown: false,
     kanaQuizScore: 0,
     kanaQuizTotal: 0,
     kanaMissMap: loadJson(MISS_KEY, {}),
@@ -445,8 +446,12 @@
     } catch (_) {}
   }
 
+  let kanaQuizNextTimer = null;
+
   function clearKanaFallbackState(stopSpeech) {
     kanaFeedbackSeq += 1;
+    clearTimeout(kanaQuizNextTimer);
+    kanaQuizNextTimer = null;
     if (stopSpeech) {
       cancelActiveSpeech();
     }
@@ -456,9 +461,9 @@
   function updateKanaFallbackFeedback(hira, mode, customMsg) {
     st.kanaSpeakingHira = mode === 'playing' ? String(hira || '') : '';
     if (mode === 'playing') {
-      st.kanaFallbackStatus = `正在用系统朗读「${hira}」…`;
+      st.kanaFallbackStatus = customMsg || `正在用系统朗读「${hira}」…`;
     } else if (mode === 'unavailable') {
-      st.kanaFallbackStatus = customMsg || '当前设备暂无法播报此读音，仍可查看假名组合';
+      st.kanaFallbackStatus = customMsg || '暂时无法播放此读音，仍可查看假名与读音说明';
     } else {
       st.kanaFallbackStatus = '';
     }
@@ -471,38 +476,44 @@
           }
         });
       }
-      const statusNode = el.kanaGridWrap.querySelector('#kana-fallback-status');
-      if (statusNode) {
-        statusNode.textContent = st.kanaFallbackStatus;
-        statusNode.hidden = !st.kanaFallbackStatus;
-        statusNode.classList.toggle('is-unavailable', mode === 'unavailable');
-      }
+    }
+    const statusNode = el.kanaFallbackStatus || (el.kanaGridWrap ? el.kanaGridWrap.querySelector('#kana-fallback-status') : null);
+    if (statusNode) {
+      statusNode.textContent = st.kanaFallbackStatus;
+      statusNode.hidden = !st.kanaFallbackStatus;
+      statusNode.classList.toggle('is-unavailable', mode === 'unavailable');
     }
   }
 
-  function speakKanaWithFeedback(hira) {
-    if (!hira) return;
+  function speakKanaWithFeedback(hira, fromAudioError) {
+    if (!hira || !isKanaViewActive()) return;
     const fbSeq = ++kanaFeedbackSeq;
+    const playingMsg = fromAudioError
+      ? `本地录音暂不可用，已改用系统朗读「${hira}」…`
+      : `正在用系统朗读「${hira}」…`;
+    const unavailableMsg = st.kanaQuizMode
+      ? '暂时无法播放此读音，可点下方「查看读音提示」继续作答'
+      : '暂时无法播放此读音，仍可查看假名与读音说明';
     speakJp(hira, 0.85, {
       onStateChange: (state) => {
         if (fbSeq !== kanaFeedbackSeq || !isKanaViewActive()) return;
         if (state === 'playing') {
-          updateKanaFallbackFeedback(hira, 'playing');
+          updateKanaFallbackFeedback(hira, 'playing', playingMsg);
         } else if (st.kanaSpeakingHira === hira) {
-          updateKanaFallbackFeedback(hira, 'idle');
+          updateKanaFallbackFeedback('', 'idle');
         }
       },
       onUnavailable: () => {
         if (fbSeq !== kanaFeedbackSeq || !isKanaViewActive()) return;
-        // 仅保留页内温和提示，不弹重复的全局 Toast，避免跨页面残留
-        updateKanaFallbackFeedback(hira, 'unavailable', '暂时无法播放此读音，仍可查看假名组合');
+        // 仅保留独立页内温和提示，不弹重复全局 Toast，避免跨页面残留
+        updateKanaFallbackFeedback(hira, 'unavailable', unavailableMsg);
       },
     });
   }
 
   /**
    * 五十音点读：按需播放本地真人 MP3（复用 activeAudioPlayer / stopLocalPlayer，不预加载全包到内存），
-   * 仅当音频缺失或异常加载失败时降级走系统朗读 speakJp（带页内温和播报态与无语音提示）
+   * 仅当音频缺失或异常加载失败时降级走系统朗读 speakJp（带独立页内播报态与无语音提示）
    */
   function playKanaAudio(cell) {
     if (!cell) return;
@@ -513,12 +524,14 @@
 
     if (!resolved.available || !resolved.url) {
       stopLocalPlayer();
-      speakKanaWithFeedback(hira);
+      speakKanaWithFeedback(hira, false);
       return;
     }
 
-    // 停掉可能仍在排队的系统 TTS，避免新旧声音重叠，同时保持真人录音零打扰
-    clearKanaFallbackState(true);
+    // 停掉可能仍在排队的系统 TTS，避免新旧声音重叠，同时保持正常真人播放时状态栏隐藏零打扰
+    kanaFeedbackSeq += 1;
+    cancelActiveSpeech();
+    updateKanaFallbackFeedback('', 'idle');
 
     // 同一假名连点直接重播（currentTime 归零），响应无延迟
     if (activeAudioPlayer && activeKanaAudioSrc === resolved.url && !activeAudioUrl) {
@@ -527,7 +540,7 @@
         activeAudioPlayer.pause();
         activeAudioPlayer.currentTime = 0;
         activeAudioPlayer.play().catch(() => {
-          if (seq === kanaPlaySeq) speakKanaWithFeedback(hira);
+          if (seq === kanaPlaySeq && isKanaViewActive()) speakKanaWithFeedback(hira, true);
         });
         return;
       } catch (_) {}
@@ -540,26 +553,25 @@
     activeAudioPlayer = a;
     activeKanaAudioSrc = resolved.url;
 
+    let fellBack = false;
     const cleanupIfCurrent = () => {
       if (activeAudioPlayer === a) {
         activeAudioPlayer = null;
         activeKanaAudioSrc = '';
       }
     };
-
-    a.onended = cleanupIfCurrent;
-    a.onerror = () => {
+    const triggerErrorFallback = () => {
+      if (fellBack) return;
+      fellBack = true;
       cleanupIfCurrent();
-      if (seq === kanaPlaySeq && hira) {
-        speakKanaWithFeedback(hira);
+      if (seq === kanaPlaySeq && hira && isKanaViewActive()) {
+        speakKanaWithFeedback(hira, true);
       }
     };
-    a.play().catch(() => {
-      cleanupIfCurrent();
-      if (seq === kanaPlaySeq && hira) {
-        speakKanaWithFeedback(hira);
-      }
-    });
+
+    a.onended = cleanupIfCurrent;
+    a.onerror = triggerErrorFallback;
+    a.play().catch(triggerErrorFallback);
   }
 
   function playRealClipBlob(blob, rate) {
@@ -691,7 +703,9 @@
         const u = new SpeechSynthesisUtterance(text);
         u.lang = 'ja-JP';
         u.rate = rate || 0.92;
-        if (voice) u.voice = voice;
+        if (voice) {
+          try { u.voice = voice; } catch (_) {}
+        }
 
         const failAttempt = (errCode) => {
           if (attemptSettled || finished || reqSeq !== speakSeqId) return;
@@ -984,6 +998,7 @@
     kanaScriptSeg: document.getElementById('kana-script-seg'),
     btnKanaQuiz: document.getElementById('btn-kana-quiz-toggle'),
     kanaInfo: document.getElementById('kana-info-banner'),
+    kanaFallbackStatus: document.getElementById('kana-fallback-status'),
     kanaGridWrap: document.getElementById('kana-grid-wrap'),
     kanaQuizWrap: document.getElementById('kana-quiz-wrap'),
 
@@ -5333,6 +5348,7 @@
     el.kanaScriptSeg.querySelectorAll('[data-ks]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-ks') === st.kanaScript));
     el.btnKanaQuiz.textContent = st.kanaQuizMode ? '返回五十音表' : '闪电听辨测验';
     el.btnKanaQuiz.classList.toggle('is-coral', st.kanaQuizMode);
+    el.kanaInfo.hidden = st.kanaQuizMode;
     el.kanaGridWrap.hidden = st.kanaQuizMode;
     el.kanaQuizWrap.hidden = !st.kanaQuizMode;
 
@@ -5348,6 +5364,7 @@
     el.kanaGridWrap.textContent = '';
 
     // 仅在拗音页且仍存在缺失真人录音的拗音时，展示一行低视觉权重说明；补齐清空后自动隐藏
+    // 异常降级状态由独立的 #kana-fallback-status 承载，与缺失清单解耦
     const missingYoonCount = JP && JP.MISSING_KANA_AUDIO ? JP.MISSING_KANA_AUDIO.size : 0;
     if (st.kanaGroup === 'yoon' && missingYoonCount > 0) {
       const noticeRow = document.createElement('div');
@@ -5355,12 +5372,7 @@
       noticeRow.className = 'kana-fallback-notice';
       const noticeText = document.createElement('span');
       noticeText.textContent = '部分拗音暂用系统朗读';
-      const statusText = document.createElement('span');
-      statusText.id = 'kana-fallback-status';
-      statusText.className = 'kana-fallback-status';
-      statusText.textContent = st.kanaFallbackStatus || '';
-      statusText.hidden = !st.kanaFallbackStatus;
-      noticeRow.append(noticeText, statusText);
+      noticeRow.appendChild(noticeText);
       el.kanaGridWrap.appendChild(noticeRow);
     }
 
@@ -5437,6 +5449,8 @@
   }
 
   function nextKanaQuizQuestion() {
+    clearTimeout(kanaQuizNextTimer);
+    kanaQuizNextTimer = null;
     const pool = JP.getFlatKanaList(st.kanaGroup);
     const target = pickWeightedKana(pool);
     const opts = [target];
@@ -5447,6 +5461,7 @@
     opts.sort(() => Math.random() - 0.5);
     st.kanaQuizTarget = target;
     st.kanaQuizOptions = opts;
+    st.kanaQuizHintShown = false;
     renderKanaQuiz();
     playKanaAudio(target);
   }
@@ -5462,46 +5477,80 @@
     stat.textContent = `听音选假名：正确 ${st.kanaQuizScore} / ${st.kanaQuizTotal}`;
     const replayBtn = document.createElement('button');
     replayBtn.type = 'button';
+    replayBtn.id = 'btn-kana-quiz-replay';
     replayBtn.className = 'pill-btn is-coral';
     replayBtn.textContent = '重播读音';
     replayBtn.addEventListener('click', () => playKanaAudio(t));
     head.append(stat, replayBtn);
 
-    const prompt = document.createElement('div');
-    prompt.className = 'quiz-prompt';
-    prompt.textContent = `选出读音 [${t.romaji}] 对应的假名`;
+    // 默认隐藏目标罗马字，用户须听读音作答；提供按需「查看读音提示」入口
+    const promptRow = document.createElement('div');
+    promptRow.className = 'quiz-prompt quiz-prompt-row';
+    const promptText = document.createElement('span');
+    promptText.id = 'kana-quiz-prompt-text';
+    promptText.textContent = '听读音，选出对应的假名';
+    const hintBtn = document.createElement('button');
+    hintBtn.type = 'button';
+    hintBtn.id = 'btn-kana-quiz-hint';
+    hintBtn.className = 'home-assist-btn';
+    hintBtn.textContent = '查看读音提示';
+    const hintReveal = document.createElement('span');
+    hintReveal.id = 'kana-quiz-hint-text';
+    hintReveal.className = 'quiz-hint-reveal';
+    hintReveal.hidden = !st.kanaQuizHintShown;
+    if (st.kanaQuizHintShown) {
+      hintReveal.textContent = `读音提示：[${t.romaji}]`;
+      hintBtn.hidden = true;
+    }
+    hintBtn.addEventListener('click', () => {
+      st.kanaQuizHintShown = true;
+      hintReveal.textContent = `读音提示：[${t.romaji}]`;
+      hintReveal.hidden = false;
+      hintBtn.hidden = true;
+    });
+    promptRow.append(promptText, hintBtn, hintReveal);
 
     const grid = document.createElement('div');
     grid.className = 'quiz-options';
     const fb = document.createElement('div');
     fb.className = 'quiz-feedback';
 
+    const optBtns = [];
     st.kanaQuizOptions.forEach((opt) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'quiz-opt-btn';
+      btn.dataset.kanaHira = opt.hira;
       btn.textContent = st.kanaScript === 'kata' ? opt.kata : (st.kanaScript === 'both' ? `${opt.hira} / ${opt.kata}` : opt.hira);
       btn.addEventListener('click', () => {
         if (grid.dataset.answered) return;
         grid.dataset.answered = '1';
+        hintBtn.disabled = true;
         st.kanaQuizTotal++;
         if (opt.hira === t.hira) {
           st.kanaQuizScore++;
           if (st.kanaMissMap[t.hira] > 0) { st.kanaMissMap[t.hira]--; saveMissMap(); }
           btn.classList.add('is-correct');
-          fb.textContent = `正确：${t.hira} / ${t.kata}（${t.origin}）`;
+          fb.textContent = `正确：${t.hira} / ${t.kata} [${t.romaji}]（${t.origin}）`;
         } else {
           st.kanaMissMap[t.hira] = (st.kanaMissMap[t.hira] || 0) + 1;
           saveMissMap();
           btn.classList.add('is-wrong');
-          fb.textContent = `正确答案是 ${t.hira} / ${t.kata}（${t.origin}）`;
+          const rightBtn = optBtns.find((b) => b.dataset.kanaHira === t.hira);
+          if (rightBtn) rightBtn.classList.add('is-correct');
+          fb.textContent = `正确答案：${t.hira} / ${t.kata} [${t.romaji}]（${t.origin}）`;
         }
-        setTimeout(nextKanaQuizQuestion, 1100);
+        clearTimeout(kanaQuizNextTimer);
+        kanaQuizNextTimer = setTimeout(() => {
+          kanaQuizNextTimer = null;
+          if (st.kanaQuizMode && isKanaViewActive()) nextKanaQuizQuestion();
+        }, 1300);
       });
+      optBtns.push(btn);
       grid.appendChild(btn);
     });
 
-    el.kanaQuizWrap.append(head, prompt, grid, fb);
+    el.kanaQuizWrap.append(head, promptRow, grid, fb);
   }
 
   let pairCompareSeqId = 0;

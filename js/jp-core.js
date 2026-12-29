@@ -169,10 +169,25 @@
       { hira: 'りゅ', kata: 'リュ', romaji: 'ryu', origin: 'り + ゅ', tip: '留学 りゅうがく' },
       { hira: 'りょ', kata: 'リョ', romaji: 'ryo', origin: 'り + ょ', tip: '旅行 りょこう' },
     ]},
-    { row: 'ぎゃ/じゃ', items: [
+    { row: 'ぎゃ行', items: [
       { hira: 'ぎゃ', kata: 'ギャ', romaji: 'gya', origin: 'ぎ + ゃ', tip: '相反 ぎゃく' },
+      { hira: 'ぎゅ', kata: 'ギュ', romaji: 'gyu', origin: 'ぎ + ゅ', tip: '牛肉 ぎゅうにく' },
+      { hira: 'ぎょ', kata: 'ギョ', romaji: 'gyo', origin: 'ぎ + ょ', tip: '煎饺 ぎょうざ' },
+    ]},
+    { row: 'じゃ行', items: [
       { hira: 'じゃ', kata: 'ジャ', romaji: 'ja', origin: 'じ + ゃ', tip: '那么 じゃあ' },
+      { hira: 'じゅ', kata: 'ジュ', romaji: 'ju', origin: 'じ + ゅ', tip: '上课 じゅぎょう' },
       { hira: 'じょ', kata: 'ジョ', romaji: 'jo', origin: 'じ + ょ', tip: '没问题 だいじょうぶ' },
+    ]},
+    { row: 'びゃ行', items: [
+      { hira: 'びゃ', kata: 'ビャ', romaji: 'bya', origin: 'び + ゃ', tip: '三百 さんびゃく' },
+      { hira: 'びゅ', kata: 'ビュ', romaji: 'byu', origin: 'び + ゅ', tip: '合占 1 拍，常见于外来词（如 ビュー）' },
+      { hira: 'びょ', kata: 'ビョ', romaji: 'byo', origin: 'び + ょ', tip: '医院 びょういん' },
+    ]},
+    { row: 'ぴゃ行', items: [
+      { hira: 'ぴゃ', kata: 'ピャ', romaji: 'pya', origin: 'ぴ + ゃ', tip: '六百 ろっぴゃく' },
+      { hira: 'ぴゅ', kata: 'ピュ', romaji: 'pyu', origin: 'ぴ + ゅ', tip: '电脑 コンピュータ' },
+      { hira: 'ぴょ', kata: 'ピョ', romaji: 'pyo', origin: 'ぴ + ょ', tip: '发表 はっぴょう' },
     ]},
   ];
 

@@ -6129,6 +6129,50 @@ textarea:focus-visible {
   color: var(--ink-secondary);
 }
 
+.kana-fallback-status-bar {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--accent);
+}
+
+.kana-fallback-status-bar.is-unavailable {
+  color: var(--ink-secondary);
+}
+
+.quiz-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  font-size: 14px;
+  color: var(--ink-secondary);
+}
+
+.quiz-prompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.quiz-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.quiz-hint-reveal {
+  font-family: var(--mono-font);
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
 .kana-cell.is-speaking {
   border-color: var(--accent);
   background: var(--accent-soft);

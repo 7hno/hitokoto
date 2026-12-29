@@ -713,7 +713,7 @@
             <div id="kana-group-seg" class="segmented-control">
               <button type="button" class="seg-tab is-active" data-kg="seion">清音 (46)</button>
               <button type="button" class="seg-tab" data-kg="dakuon">浊/半浊 (25)</button>
-              <button type="button" class="seg-tab" data-kg="yoon">拗音 (24)</button>
+              <button type="button" class="seg-tab" data-kg="yoon">拗音 (33)</button>
             </div>
             <div id="kana-script-seg" class="segmented-control">
               <button type="button" class="seg-tab is-active" data-ks="hira">平假名</button>
@@ -723,6 +723,7 @@
             <button id="btn-kana-quiz-toggle" type="button" class="pill-btn">闪电听辨测验</button>
           </div>
           <div id="kana-info-banner" class="kana-info-banner">点击任意假名听发音、查看汉字字源与易混说明。</div>
+          <div id="kana-fallback-status" class="kana-fallback-status-bar" role="status" aria-live="polite" hidden></div>
           <div id="kana-grid-wrap" class="kana-grid-wrap"></div>
           <div id="kana-quiz-wrap" class="quiz-panel" hidden></div>
         </div>
@@ -759,7 +760,7 @@
           <summary class="about-credits-summary">关于与音频素材致谢</summary>
           <div class="about-credits-body">
             <p>ひとこと（Hitokoto）内置的 50 条精选日语例句音频来自 <a href="https://tatoeba.org/" target="_blank" rel="noopener noreferrer">Tatoeba</a>，由 <strong>yomi</strong>（38 条）、<strong>Mizu</strong>（10 条）与 <strong>huizi99</strong>（2 条）录制，遵循 <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC 4.0（署名-非商业性使用）</a> 协议。</p>
-            <p>五十音录音：Fukujinzuke（Lingua Libre / Wikimedia Commons），许可 CC BY 4.0。已裁剪首尾静音、统一响度并转码为 MP3。</p>
+            <p>五十音录音：<a href="https://commons.wikimedia.org/wiki/User:Fukujinzuke" target="_blank" rel="noopener noreferrer">Fukujinzuke</a>（Lingua Libre / Wikimedia Commons），许可 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>。已裁剪首尾静音、统一响度并转码为 MP3；<a href="./kana/pack.json" target="_blank" rel="noopener noreferrer">全部录音来源清单</a>。</p>
             <p>补充句型（2 条）、单字词块点听与声调高低走向示意使用浏览器或本地语音合成；复习调度基于开源库 <code>ts-fsrs</code>（MIT 许可）。</p>
             <div id="about-credits-list" class="about-credits-links"></div>
           </div>
